@@ -13,6 +13,7 @@
 #include <vector>
 #include <algorithm>
 #include <initializer_list>
+#include <functional>
 
 typedef uint32_t u32;
 
@@ -22,6 +23,11 @@ float MeasureW(int font, const std::wstring& s);   // 邏輯像素寬
 void P_Popup(const std::wstring& s);
 bool P_Fullscreen();
 bool P_IsMobile();
+bool P_IsWeb();
+bool P_CanExit();
+void P_Minimize();
+// 非同步 HTTP（路徑相對於官網，例如 /api/sync?code=...）；結果由平台在主執行緒呼叫 Game_HttpDone
+void P_Http(int reqId, const char* method, const std::string& path, const std::string& body, bool blocking);
 void P_ToggleFullscreen();
 void P_Beep(int kind);
 void P_BeginGhost();
@@ -48,8 +54,25 @@ static const u32 TA_MS = 60000;
 static const float FONT_PX[4] = { 6.2f, 8.0f, 11.0f, 17.0f };
 enum { F_SMALL = 0, F_HUD, F_BIG, F_HUGE };
 
+// 自己的格式化（只支援 %d %u %lld %.Nf %%），不依賴各平台 swprintf 對中文的處理
 static std::wstring WF(const wchar_t* fmt, ...) {
-    wchar_t b[512]; va_list ap; va_start(ap, fmt); vswprintf(b, 512, fmt, ap); va_end(ap); return b;
+    std::wstring out; va_list ap; va_start(ap, fmt);
+    for (const wchar_t* p = fmt; *p; p++) {
+        if (*p != L'%') { out += *p; continue; }
+        p++;
+        if (*p == L'%') { out += L'%'; continue; }
+        int prec = -1, longs = 0;
+        if (*p == L'.') { p++; prec = 0; while (*p >= L'0' && *p <= L'9') prec = prec * 10 + (*p++ - L'0'); }
+        while (*p == L'l') { longs++; p++; }
+        char nb[64];
+        if (*p == L'd') { if (longs >= 2) snprintf(nb, sizeof(nb), "%lld", va_arg(ap, long long)); else snprintf(nb, sizeof(nb), "%d", va_arg(ap, int)); }
+        else if (*p == L'u') snprintf(nb, sizeof(nb), "%u", va_arg(ap, unsigned));
+        else if (*p == L'f') snprintf(nb, sizeof(nb), "%.*f", prec < 0 ? 6 : prec, va_arg(ap, double));
+        else { nb[0] = 0; if (!*p) break; }
+        for (char* q = nb; *q; q++) out += (wchar_t)*q;
+    }
+    va_end(ap);
+    return out;
 }
 
 // ================================================================ 畫布
@@ -136,7 +159,9 @@ static void UIIconButton(Canvas& c, int x0, int y0, int x1, int y1, int icon, in
             if (icon == 2) { px = px > 0 ? 6 - px : -6 - px; py = py > 0 ? 6 - py : -6 - py; px = px > 0 ? px - 1 : px + 1; py = py > 0 ? py - 1 : py + 1; }
             PSet(c, cx + px, cy + py, w);
         }
-    } else { for (int k = -3; k <= 3; k++) { PSet(c, cx + k, cy + k, w); PSet(c, cx + k, cy - k, w); PSet(c, cx + k + 1, cy + k, w); PSet(c, cx + k + 1, cy - k, w); } }
+    } else if (icon == 3) { for (int k = -3; k <= 3; k++) { PSet(c, cx + k, cy + k, w); PSet(c, cx + k, cy - k, w); PSet(c, cx + k + 1, cy + k, w); PSet(c, cx + k + 1, cy - k, w); } }
+    else if (icon == 4) { for (int x = cx - 3; x <= cx + 3; x++) { PSet(c, x, cy + 2, w); PSet(c, x, cy + 3, w); } }
+    else if (icon == 5) { for (int y = cy - 3; y <= cy + 3; y++) { PSet(c, cx - 2, y, w); PSet(c, cx - 3, y, w); PSet(c, cx + 2, y, w); PSet(c, cx + 3, y, w); } }
 }
 static int HitBtn(float x, float y) {
     for (int i = (int)g_btns.size() - 1; i >= 0; i--) {
@@ -435,17 +460,19 @@ struct SaveData {
     int qDay = 0, qType[3] = { 0, 1, 2 }, qProg[3] = { 0, 0, 0 }; unsigned qDone = 0;
     int theme = 0; unsigned themesOwned = 1;
     int upNet = 0, lost = 0, bestNoLoss = 0; bool musicOff = false, themeAuto = false;
+    std::string syncCode; unsigned devId = 0; long long syncSeen = 0;
 } S;
 
 enum Scene { SC_LOADING, SC_TITLE, SC_PLAY, SC_RESULT };
 enum GMode { GM_CASUAL, GM_TA, GM_SURV };
-enum Overlay { OV_NONE, OV_SHOP, OV_STATS, OV_HELP, OV_PAUSE, OV_QUESTS, OV_BOOK, OV_SETTINGS };
+enum Overlay { OV_NONE, OV_SHOP, OV_STATS, OV_HELP, OV_PAUSE, OV_QUESTS, OV_BOOK, OV_SETTINGS, OV_SYNC };
 enum DragM { DR_NONE, DR_BAGPRESS, DR_BAG_DESK, DR_BAG_GAME };
 static u32 DriftMs() { return DRIFT_BASE_MS + 10000u * (u32)S.upNet; }
 enum {
     B_SHOP = 1, B_FULL, B_MENU, B_HOME, B_PAUSE, B_M_CASUAL, B_M_TA, B_M_SURV, B_STATS, B_HELP, B_CLOSE,
     B_BUY0, B_BUY1, B_BUY2, B_BUY3, B_BUY4, B_BUY5, B_RESUME, B_QUITRUN, B_AGAIN, B_TITLE,
-    B_QUESTS, B_BOOK, B_SND, B_MUSIC, B_THAUTO, B_AUTOC, B_TH0, B_TH1, B_TH2, B_MORE, B_EXIT, B_GETBAG, B_FSROW
+    B_QUESTS, B_BOOK, B_SND, B_MUSIC, B_THAUTO, B_AUTOC, B_TH0, B_TH1, B_TH2, B_MORE, B_EXIT, B_GETBAG, B_FSROW, B_CLOSEAPP, B_MINI, B_SYNC, B_SYNC_NEW, B_SYNC_ENTER, B_SYNC_NOW, B_SYNC_OFF, B_SYNC_OK, B_SYNC_BACK,
+    B_KEY0, B_KEY1, B_KEY2, B_KEY3, B_KEY4, B_KEY5, B_KEY6, B_KEY7, B_KEY8, B_KEY9, B_KEYDEL
 };
 
 static Scene g_scene = SC_LOADING;
@@ -521,7 +548,8 @@ static std::string Serialize() {
     kv("picked", S.picked); kv("discards", S.discards); kv("earned", S.earned); kv("msgBottles", S.msgBottles);
     kv("bestCombo", S.bestCombo); kv("gulls", S.gulls); kv("bestTA", S.bestTA); kv("bestSurvSec", S.bestSurvSec);
     kv("bestSurvItems", S.bestSurvItems); kv("ach", S.ach); kv("lastDaily", S.lastDaily); kv("streak", S.streak);
-    kv("size", S.sizeLevel); kv("zmode", S.zmode); kv("x", S.winx); kv("y", S.winy); kv("autoCasual", S.autoCasual); kv("mute", S.mute); kv("last", S.last); kv("qDay", S.qDay); kv("qDone", S.qDone); kv("theme", S.theme); kv("themesOwned", S.themesOwned); kv("upNet", S.upNet); kv("lost", S.lost); kv("bestNoLoss", S.bestNoLoss); kv("musicOff", S.musicOff); kv("themeAuto", S.themeAuto);
+    kv("size", S.sizeLevel); kv("zmode", S.zmode); kv("x", S.winx); kv("y", S.winy); kv("autoCasual", S.autoCasual); kv("mute", S.mute); kv("last", S.last); kv("qDay", S.qDay); kv("qDone", S.qDone); kv("theme", S.theme); kv("themesOwned", S.themesOwned); kv("upNet", S.upNet); kv("lost", S.lost); kv("bestNoLoss", S.bestNoLoss); kv("musicOff", S.musicOff); kv("themeAuto", S.themeAuto); kv("devId", S.devId); kv("syncSeen", S.syncSeen);
+    s += "sync=" + S.syncCode + "\n";
     for (int i = 0; i < 3; i++) { snprintf(b, sizeof(b), "q%d=%d,%d\n", i, S.qType[i], S.qProg[i]); s += b; }
     s += "found="; for (int i = 0; i < NT; i++) { snprintf(b, sizeof(b), "%d,", S.found[i]); s += b; } s += "\n";
     s += "trash=";
@@ -530,7 +558,8 @@ static std::string Serialize() {
     s += "\n";
     return s;
 }
-static void SaveNow() { P_SaveFile(Serialize()); g_dirty = false; }
+static bool g_syncDirtyFlag = false;
+static void SaveNow() { P_SaveFile(Serialize()); g_dirty = false; g_syncDirtyFlag = true; }
 static bool Deserialize(const std::string& data) {
     if (data.empty()) return false;
     size_t pos = 0;
@@ -542,6 +571,7 @@ static bool Deserialize(const std::string& data) {
         long long n = atoll(v);
         if (k == "found") { const char* p = v; for (int i = 0; i < NT && *p; i++) { S.found[i] = atoi(p); const char* q = strchr(p, ','); if (!q) break; p = q + 1; } continue; }
         if (k.size() == 2 && k[0] == 'q' && k[1] >= '0' && k[1] <= '2') { int i = k[1] - '0'; sscanf(v, "%d,%d", &S.qType[i], &S.qProg[i]); continue; }
+        if (k == "sync") { std::string c; for (const char* p = v; *p; p++) if (*p >= '0' && *p <= '9') c += *p; S.syncCode = c.size() == 12 ? c : ""; continue; }
         if (k == "trash") {
             const char* p = v;
             while (*p) {
@@ -565,7 +595,7 @@ static bool Deserialize(const std::string& data) {
         LD("picked", picked); LD("discards", discards); LD("earned", earned); LD("msgBottles", msgBottles);
         LD("bestCombo", bestCombo); LD("gulls", gulls); LD("bestTA", bestTA); LD("bestSurvSec", bestSurvSec);
         LD("bestSurvItems", bestSurvItems); LD("ach", ach); LD("lastDaily", lastDaily); LD("streak", streak);
-        LD("size", sizeLevel); LD("zmode", zmode); LD("x", winx); LD("y", winy); LD("autoCasual", autoCasual); LD("mute", mute); LD("last", last); LD("qDay", qDay); LD("qDone", qDone); LD("theme", theme); LD("themesOwned", themesOwned); LD("upNet", upNet); LD("lost", lost); LD("bestNoLoss", bestNoLoss); LD("musicOff", musicOff); LD("themeAuto", themeAuto);
+        LD("size", sizeLevel); LD("zmode", zmode); LD("x", winx); LD("y", winy); LD("autoCasual", autoCasual); LD("mute", mute); LD("last", last); LD("qDay", qDay); LD("qDone", qDone); LD("theme", theme); LD("themesOwned", themesOwned); LD("upNet", upNet); LD("lost", lost); LD("bestNoLoss", bestNoLoss); LD("musicOff", musicOff); LD("themeAuto", themeAuto); LD("devId", devId); LD("syncSeen", syncSeen);
 #undef LD
     }
     S.capacity = std::max(BASE_CAP, S.capacity); S.level = std::max(1, S.level);
@@ -616,7 +646,13 @@ static void AddXp(int n) {
         P_Beep(1);
     }
 }
-static int DayNum(time_t t) { struct tm* lt = localtime(&t); return (lt->tm_year + 1900) * 10000 + (lt->tm_mon + 1) * 100 + lt->tm_mday; }
+#ifdef BT_WEB
+int g_tzOffsetSec = 0;   // 網頁版：瀏覽器時區（WASI 沒有時區資料）
+static struct tm* LocalTm(time_t t) { t += g_tzOffsetSec; return gmtime(&t); }
+#else
+static struct tm* LocalTm(time_t t) { return localtime(&t); }
+#endif
+static int DayNum(time_t t) { struct tm* lt = LocalTm(t); return (lt->tm_year + 1900) * 10000 + (lt->tm_mon + 1) * 100 + lt->tm_mday; }
 static void DailyBonus() {
     time_t now = time(nullptr);
     int today = DayNum(now), yest = DayNum(now - 86400);
@@ -663,6 +699,122 @@ static void QuestEvent(int type, int amount) {
     }
 }
 static std::wstring BagKey() { return P_IsMobile() ? std::wstring(L"點右下角「拿袋子」") : std::wstring(L"按 Alt+T+C"); }
+
+// ================================================================ 雲端同步（同步碼 12 位數字）
+enum { REQ_PULL = 1, REQ_PUSH, REQ_CREATE, REQ_LINK, REQ_FLUSH };
+static bool g_syncBusy = false, g_syncDirty = false, g_applying = false;
+static u32 g_nextSync = 0, g_syncOkAt = 0;
+static std::wstring g_syncStatus = L"";
+static std::string g_syncEntry, g_pendingCode;
+static bool g_syncEntering = false;
+static std::wstring CodeW(const std::string& c) {
+    std::wstring w; for (size_t i = 0; i < c.size(); i++) { if (i && i % 4 == 0) w += L' '; w += (wchar_t)c[i]; } return w;
+}
+static std::string SyncPayload() {
+    char h[64]; snprintf(h, sizeof(h), "%lld\n%u\n", (long long)time(nullptr), S.devId);
+    return std::string(h) + Serialize();
+}
+static void SendPush(bool blocking) {
+    if (S.syncCode.empty()) return;
+    g_syncBusy = !blocking;
+    P_Http(blocking ? REQ_FLUSH : REQ_PUSH, "PUT", "/api/sync?code=" + S.syncCode, SyncPayload(), blocking);
+}
+static void Game_SyncFlush() { if (g_syncDirtyFlag) { g_syncDirtyFlag = false; g_syncDirty = true; } if (!S.syncCode.empty() && g_syncDirty) SendPush(true); }
+// 把雲端的存檔套用到本機，但保留這台裝置自己的設定
+static void ApplyRemote(const std::string& data) {
+    SaveData keep = S;
+    std::vector<Trash> keepTrash = g_trash;
+    S = SaveData();
+    g_trash.clear();
+    g_applying = true;
+    bool ok = Deserialize(data);
+    g_applying = false;
+    if (!ok) { S = keep; g_trash = keepTrash; return; }
+    S.winx = keep.winx; S.winy = keep.winy; S.sizeLevel = keep.sizeLevel; S.zmode = keep.zmode;
+    S.mute = keep.mute; S.musicOff = keep.musicOff; S.autoCasual = keep.autoCasual;
+    S.syncCode = keep.syncCode; S.devId = keep.devId; S.syncSeen = keep.syncSeen;
+    if (g_scene == SC_PLAY && g_mode != GM_CASUAL) { g_casualBackup = g_trash; g_trash = keepTrash; }
+    if (!g_customBg) GenBeach(S.theme);
+    P_SaveFile(Serialize());
+    g_dirty = false; g_syncDirty = false;
+}
+// 回傳 false 表示格式不對
+static bool ParseRemote(const std::string& body, long long* upd, unsigned* dev, std::string* data) {
+    size_t a = body.find('\n'); if (a == std::string::npos) return false;
+    size_t b = body.find('\n', a + 1); if (b == std::string::npos) return false;
+    *upd = atoll(body.c_str()); *dev = (unsigned)strtoul(body.c_str() + a + 1, nullptr, 10); *data = body.substr(b + 1);
+    return true;
+}
+static void Game_HttpDone(int req, int status, const std::string& body) {
+    g_syncBusy = false;
+    u32 now = Now();
+    if (status <= 0) { g_syncStatus = L"連不上伺服器，稍後會再試"; g_nextSync = now + 60000; if (req == REQ_LINK || req == REQ_CREATE) Toast(L"連不上伺服器，請檢查網路"); return; }
+    if (status == 503) { g_syncStatus = L"伺服器還沒設定好同步功能"; g_nextSync = now + 300000; return; }
+    long long upd = 0; unsigned dev = 0; std::string data;
+    switch (req) {
+    case REQ_PULL:
+        if (status == 200 && ParseRemote(body, &upd, &dev, &data)) {
+            if (dev != S.devId && upd > S.syncSeen) {
+                S.syncSeen = upd; ApplyRemote(data);
+                Toast(L"已同步另一台裝置的進度", 3000);
+                g_syncOkAt = now; g_syncStatus = L"已同步"; g_nextSync = now + 30000;
+                return;
+            }
+            S.syncSeen = std::max(S.syncSeen, upd);
+        }
+        if (status == 200 || status == 404) {
+            if (g_syncDirty || status == 404) { SendPush(false); return; }
+            g_syncOkAt = now; g_syncStatus = L"已同步";
+        } else g_syncStatus = WF(L"同步失敗（%d）", status);
+        g_nextSync = now + 30000;
+        break;
+    case REQ_PUSH: case REQ_FLUSH:
+        if (status == 200) { S.syncSeen = atoll(body.c_str()); g_syncDirty = false; g_syncOkAt = now; g_syncStatus = L"已同步"; P_SaveFile(Serialize()); }
+        else g_syncStatus = WF(L"上傳失敗（%d）", status);
+        g_nextSync = now + 30000;
+        break;
+    case REQ_CREATE:
+        if (status == 200) {
+            S.syncCode = g_pendingCode; S.syncSeen = atoll(body.c_str()); g_syncDirty = false; g_syncOkAt = now; g_syncStatus = L"已同步";
+            SaveNow(); Toast(L"同步碼建立好了！在另一台裝置輸入它", 3500); P_Beep(0);
+        } else if (status == 409) Toast(L"同步碼重複了，請再按一次"); else Toast(WF(L"建立失敗（%d）", status));
+        break;
+    case REQ_LINK:
+        if (status == 200 && ParseRemote(body, &upd, &dev, &data)) {
+            S.syncCode = g_pendingCode; S.syncSeen = upd;
+            ApplyRemote(data);
+            S.syncCode = g_pendingCode; S.syncSeen = upd; P_SaveFile(Serialize());
+            g_syncEntering = false; g_syncOkAt = now; g_syncStatus = L"已同步"; g_nextSync = now + 30000;
+            Toast(L"連結成功！已載入雲端上的進度", 3500); P_Beep(1);
+        } else if (status == 404) { Toast(L"找不到這個同步碼，請再確認"); P_Beep(2); }
+        else Toast(WF(L"連結失敗（%d）", status));
+        break;
+    }
+}
+static void SyncTick() {
+    if (g_syncDirtyFlag) { g_syncDirtyFlag = false; g_syncDirty = true; }
+    if (S.syncCode.empty() || g_syncBusy || g_applying) return;
+    u32 now = Now();
+    if (now < g_nextSync) return;
+    g_syncBusy = true;
+    g_nextSync = now + 30000;
+    P_Http(REQ_PULL, "GET", "/api/sync?code=" + S.syncCode, "", false);
+}
+static void SyncCreate() {
+    if (g_syncBusy) return;
+    std::string c;
+    unsigned r = (unsigned)time(nullptr) ^ (S.devId * 2654435761u) ^ Now();
+    for (int i = 0; i < 12; i++) { r = r * 1103515245u + 12345u + (unsigned)rand(); c += (char)('0' + (r >> 16) % 10); }
+    if (c[0] == '0') c[0] = '7';
+    g_pendingCode = c; g_syncBusy = true;
+    P_Http(REQ_CREATE, "PUT", "/api/sync?create=1&code=" + c, SyncPayload(), false);
+}
+static void SyncLink() {
+    if (g_syncEntry.size() != 12) { Toast(L"同步碼是 12 位數字"); return; }
+    if (g_syncBusy) return;
+    g_pendingCode = g_syncEntry; g_syncBusy = true;
+    P_Http(REQ_LINK, "GET", "/api/sync?code=" + g_syncEntry, "", false);
+}
 
 // ================================================================ 商店
 struct ShopItem { const wchar_t* name; int maxLv; };
@@ -882,6 +1034,16 @@ static void OnButton(int id) {
     case B_FSROW: P_ToggleFullscreen(); break;
     case B_EXIT: SaveNow(); P_Exit(); break;
     case B_GETBAG: GetBag(); break;
+    case B_CLOSEAPP: SaveNow(); Game_SyncFlush(); P_Exit(); break;
+    case B_MINI: P_Minimize(); break;
+    case B_SYNC: g_ov = OV_SYNC; g_syncEntering = false; g_syncEntry.clear(); break;
+    case B_SYNC_NEW: SyncCreate(); break;
+    case B_SYNC_ENTER: g_syncEntering = true; g_syncEntry.clear(); break;
+    case B_SYNC_BACK: g_syncEntering = false; break;
+    case B_SYNC_OK: SyncLink(); break;
+    case B_SYNC_NOW: g_nextSync = 0; g_syncDirtyFlag = true; g_syncStatus = L"同步中…"; break;
+    case B_SYNC_OFF: S.syncCode.clear(); S.syncSeen = 0; SaveNow(); Toast(L"已解除同步（雲端資料還在，可以再輸入同步碼連回來）", 3500); break;
+    case B_KEYDEL: if (!g_syncEntry.empty()) g_syncEntry.pop_back(); break;
     case B_HOME: if (g_mode != GM_CASUAL && g_scene == SC_PLAY) g_ov = OV_PAUSE; else LeaveRunToTitle(); break;
     case B_PAUSE: g_ov = OV_PAUSE; break;
     case B_RESUME: g_ov = OV_NONE; g_paused = false; break;
@@ -891,7 +1053,10 @@ static void OnButton(int id) {
     case B_M_SURV: StartRun(GM_SURV); break;
     case B_AGAIN: StartRun(g_mode); break;
     case B_TITLE: LeaveRunToTitle(); break;
-    default: if (id >= B_BUY0 && id <= B_BUY5) Buy(id - B_BUY0); break;
+    default:
+        if (id >= B_BUY0 && id <= B_BUY5) Buy(id - B_BUY0);
+        else if (id >= B_KEY0 && id <= B_KEY9 && g_syncEntry.size() < 12) g_syncEntry += (char)('0' + id - B_KEY0);
+        break;
     }
 }
 
@@ -969,14 +1134,19 @@ static bool Game_WantsHand(float lx, float ly) {
     if (g_mode == GM_CASUAL && S.hasBag && lx >= BAG_CX - 15 && lx < BAG_CX + 15 && ly >= g_bagTop - 2 && ly < BAG_BOTTOM + 2) return true;
     return HitTrash(lx, ly) >= 0;
 }
-static void Game_Key(int key) {   // 27 = Esc, 'P' = pause
+static void Game_Key(int key) {   // 27 = Esc, 'P' = pause, 數字/Backspace/Enter 用在同步碼
+    if (g_ov == OV_SYNC && g_syncEntering) {
+        if (key >= '0' && key <= '9') { if (g_syncEntry.size() < 12) g_syncEntry += (char)key; return; }
+        if (key == 8) { if (!g_syncEntry.empty()) g_syncEntry.pop_back(); return; }
+        if (key == 13) { SyncLink(); return; }
+    }
     if (key == 27) {
         if (g_ov != OV_NONE && g_ov != OV_PAUSE) { g_ov = OV_NONE; return; }
         if (g_scene == SC_PLAY && g_mode != GM_CASUAL) { g_ov = g_ov == OV_PAUSE ? OV_NONE : OV_PAUSE; return; }
         if (P_Fullscreen()) { P_ToggleFullscreen(); return; }
         if (g_scene == SC_PLAY || g_scene == SC_RESULT) LeaveRunToTitle();
     }
-    if (key == 'P' && g_scene == SC_PLAY && g_mode != GM_CASUAL) g_ov = g_ov == OV_PAUSE ? OV_NONE : OV_PAUSE;
+    if (key == 'P' && g_scene == SC_PLAY && (g_ov == OV_NONE || g_ov == OV_PAUSE)) g_ov = g_ov == OV_PAUSE ? OV_NONE : OV_PAUSE;
 }
 
 // ================================================================ 漂流 / 主題
@@ -1005,7 +1175,7 @@ static void DriftTrash(u32 dt) {
 }
 static void AutoTheme() {
     if (!S.themeAuto || g_customBg) return;
-    time_t now = time(nullptr); struct tm* lt = localtime(&now);
+    time_t now = time(nullptr); struct tm* lt = LocalTm(now);
     int h = lt->tm_hour, d = (h >= 19 || h < 5) ? 2 : (h >= 17 ? 1 : 0);
     while (d > 0 && !(S.themesOwned & (1u << d))) d--;
     if (d != S.theme) { S.theme = d; GenBeach(d); g_dirty = true; }
@@ -1019,12 +1189,15 @@ static void Game_Init() {
     if (S.last <= 0) for (int i = 0; i < 8; i++) SpawnTrash(true);   // 關掉遊戲時沙灘會暫停，不會偷扣錢
     g_t0 = g_loadT0 = g_lastFrame = Now();
     g_nextAuto = Now() + AutoInterval();
+    if (S.devId == 0) { S.devId = ((unsigned)time(nullptr) * 2654435761u) ^ ((unsigned)rand() << 8) ^ Now(); if (!S.devId) S.devId = 1; }
+    g_nextSync = Now() + 1500;
     g_scene = SC_LOADING;
 }
 static void Game_Update() {
     u32 now = Now();
     u32 dt = now - g_lastFrame; g_lastFrame = now;
     float fdt = std::min<u32>(dt, 100) / 1000.f;
+    SyncTick();
     if (g_scene == SC_LOADING) { if (now - g_loadT0 >= LOAD_MS) FinishLoading(); return; }
 
     if (now - g_lastThemeCheck > 30000 || g_lastThemeCheck == 0) { g_lastThemeCheck = now; AutoTheme(); }
@@ -1187,10 +1360,12 @@ static void TopBar(Canvas& c, bool shopBtn) {
     for (int x = bx; x < bx + fillw; x++) PSet(c, x, 5, 0xa0e8ff);
     Frame(c, bx - 1, 4, bx + bw + 1, 10, 0x0e1620);
     int r = LW - 2;
+    if (P_CanExit()) { UIIconButton(c, r - 14, 1, r, 13, 3, B_CLOSEAPP, 0xb03a3a); r -= 16; }
+    if (!P_IsMobile() && !P_Fullscreen()) { UIIconButton(c, r - 14, 1, r, 13, 4, B_MINI, 0x45526a); r -= 16; }
     UIIconButton(c, r - 14, 1, r, 13, 0, B_MENU, 0x45526a); r -= 16;
-    if (!P_IsMobile()) { UIIconButton(c, r - 14, 1, r, 13, P_Fullscreen() ? 2 : 1, B_FULL, 0x45526a); r -= 16; }
+    if (!P_IsMobile() || P_IsWeb()) { UIIconButton(c, r - 14, 1, r, 13, P_Fullscreen() && !P_IsWeb() ? 2 : 1, B_FULL, 0x45526a); r -= 16; }
+    if (g_scene == SC_PLAY) { UIIconButton(c, r - 14, 1, r, 13, 5, B_PAUSE, 0x3a7bd5); r -= 16; }
     if (shopBtn) { int w = TW(F_SMALL, L"商店") + 10; UIButton(c, r - w, 1, r, 13, L"商店", B_SHOP, 0xe08a1e); r -= w + 2; }
-    if (g_scene == SC_PLAY) { int w = TW(F_SMALL, L"首頁") + 10; UIButton(c, r - w, 1, r, 13, L"首頁", B_HOME, 0x3a7bd5); r -= w + 2; }
 }
 static void BottomMsg(Canvas& c, const std::wstring& msg, u32 col, int cx) {
     int tw = TW(F_SMALL, msg) + 10;
@@ -1383,7 +1558,8 @@ static void RenderPlay(Canvas& c, float t, int frame) {
         } else mid = WF(L"%d 秒", (int)(g_runT / 1000));
         Txt(0, -1, LW, 16, mid, midCol, F_BIG);
         int r = LW - 2;
-        if (!P_IsMobile()) { UIIconButton(c, r - 14, 1, r, 14, P_Fullscreen() ? 2 : 1, B_FULL, 0x45526a); r -= 16; }
+        if (P_CanExit()) { UIIconButton(c, r - 14, 1, r, 14, 3, B_CLOSEAPP, 0xb03a3a); r -= 16; }
+        if (!P_IsMobile() || P_IsWeb()) { UIIconButton(c, r - 14, 1, r, 14, P_Fullscreen() && !P_IsWeb() ? 2 : 1, B_FULL, 0x45526a); r -= 16; }
         int pw = TW(F_SMALL, L"暫停") + 10;
         UIButton(c, r - pw, 1, r, 14, L"暫停", B_PAUSE, 0x3a7bd5);
         if (g_mode == GM_SURV) {   // 危險條
@@ -1509,7 +1685,7 @@ static void RenderPause(Canvas& c) {
     int x0 = 78, x1 = 178, y0 = 40, y1 = 104;
     OverlayFrame(c, x0, y0, x1, y1, L"暫停");
     UIButton(c, x0 + 12, y0 + 22, x1 - 12, y0 + 36, L"繼續", B_RESUME, 0x2e9e4f, true, F_HUD);
-    UIButton(c, x0 + 12, y0 + 40, x1 - 12, y0 + 54, L"放棄回首頁", B_QUITRUN, 0xb03a3a, true, F_HUD);
+    UIButton(c, x0 + 12, y0 + 40, x1 - 12, y0 + 54, g_mode == GM_CASUAL ? L"回首頁" : L"放棄回首頁", B_QUITRUN, 0xb03a3a, true, F_HUD);
 }
 
 static void RenderQuests(Canvas& c) {
@@ -1588,8 +1764,48 @@ static void RenderSettings(Canvas& c) {
         UIButton(c, x0 + 11 + t * (tw + 2), y + 15, x0 + 11 + t * (tw + 2) + tw, y + 30, lab, B_TH0 + t, col, own || S.money >= THEMES[t].price);
     }
     y += 37;
-    if (P_IsMobile()) UIButton(c, x0 + 40, y, x1 - 40, y + 14, L"離開遊戲", B_EXIT, 0xb03a3a);
-    else UIButton(c, x0 + 40, y, x1 - 40, y + 14, L"更多選項（視窗大小、層級、開機啟動…）", B_MORE, 0x45526a);
+    int bw2 = (x1 - x0 - 15) / 2;
+    UIButton(c, x0 + 6, y, x0 + 6 + bw2, y + 14, S.syncCode.empty() ? std::wstring(L"雲端同步（未設定）") : std::wstring(L"雲端同步（已連結）"), B_SYNC, 0x1e9aa8);
+    if (!P_IsMobile()) UIButton(c, x1 - 6 - bw2, y, x1 - 6, y + 14, L"更多選項（視窗、開機）", B_MORE, 0x45526a);
+    else if (P_CanExit()) UIButton(c, x1 - 6 - bw2, y, x1 - 6, y + 14, L"離開遊戲", B_EXIT, 0xb03a3a);
+}
+static void RenderSync(Canvas& c) {
+    int x0 = 20, x1 = LW - 20, y0 = 4, y1 = LH - 4;
+    OverlayFrame(c, x0, y0, x1, y1, L"雲端同步");
+    if (g_syncEntering) {
+        Txt((float)x0, (float)y0 + 18, (float)x1, (float)y0 + 27, L"輸入另一台裝置上的 12 位同步碼（會改用雲端上的進度）", 0xb8c8e8, F_SMALL);
+        std::string e = g_syncEntry; while (e.size() < 12) e += '_';
+        FillR(c, x0 + 40, y0 + 29, x1 - 40, y0 + 43, 0x0b1220); Frame(c, x0 + 40, y0 + 29, x1 - 40, y0 + 43, 0xffd23a);
+        Txt((float)x0, (float)y0 + 29, (float)x1, (float)y0 + 43, CodeW(e), 0xffe25a, F_BIG);
+        int kw = 30, kh = 15, kx = (LW - kw * 3 - 8) / 2, ky = y0 + 47;
+        const int ids[12] = { B_KEY1, B_KEY2, B_KEY3, B_KEY4, B_KEY5, B_KEY6, B_KEY7, B_KEY8, B_KEY9, B_KEYDEL, B_KEY0, B_SYNC_OK };
+        const wchar_t* lab[12] = { L"1", L"2", L"3", L"4", L"5", L"6", L"7", L"8", L"9", L"刪除", L"0", L"確定" };
+        for (int i = 0; i < 12; i++) {
+            int bx = kx + (i % 3) * (kw + 4), by = ky + (i / 3) * (kh + 3);
+            u32 col = i == 9 ? 0xb03a3a : (i == 11 ? 0x2e9e4f : 0x3a7bd5);
+            UIButton(c, bx, by, bx + kw, by + kh, lab[i], ids[i], col, i != 11 || g_syncEntry.size() == 12, F_HUD);
+        }
+        UIButton(c, x0 + 8, y1 - 18, x0 + 52, y1 - 5, L"返回", B_SYNC_BACK, 0x45526a);
+        if (g_syncBusy) Txt((float)x1 - 70, (float)y1 - 18, (float)x1 - 8, (float)y1 - 5, L"連線中…", 0xffffff, F_SMALL);
+        return;
+    }
+    Txt((float)x0, (float)y0 + 19, (float)x1, (float)y0 + 28, L"電腦版、手機版、網頁版用同一個同步碼，就會共用進度", 0xb8c8e8, F_SMALL);
+    if (S.syncCode.empty()) {
+        Txt((float)x0, (float)y0 + 36, (float)x1, (float)y0 + 50, L"這台裝置還沒有設定同步", 0xffffff, F_HUD);
+        UIButton(c, x0 + 20, y0 + 58, x1 - 20, y0 + 74, L"建立同步碼（第一台裝置按這個）", B_SYNC_NEW, 0x2e9e4f, !g_syncBusy, F_SMALL);
+        UIButton(c, x0 + 20, y0 + 80, x1 - 20, y0 + 96, L"輸入同步碼（其他裝置按這個）", B_SYNC_ENTER, 0x3a7bd5, !g_syncBusy, F_SMALL);
+        if (g_syncBusy) Txt((float)x0, (float)y0 + 100, (float)x1, (float)y0 + 110, L"連線中…", 0xffffff, F_SMALL);
+    } else {
+        Txt((float)x0, (float)y0 + 30, (float)x1, (float)y0 + 39, L"你的同步碼", 0xb8c8e8, F_SMALL);
+        FillR(c, x0 + 30, y0 + 40, x1 - 30, y0 + 58, 0x0b1220); Frame(c, x0 + 30, y0 + 40, x1 - 30, y0 + 58, 0xffd23a);
+        Txt((float)x0, (float)y0 + 40, (float)x1, (float)y0 + 58, CodeW(S.syncCode), 0xffe25a, F_BIG);
+        std::wstring st = g_syncStatus.empty() ? std::wstring(L"等待同步…") : g_syncStatus;
+        if (g_syncOkAt && st == L"已同步") st = WF(L"已同步（%d 秒前）", (int)((Now() - g_syncOkAt) / 1000));
+        Txt((float)x0, (float)y0 + 61, (float)x1, (float)y0 + 71, st, 0x9fffb0, F_SMALL);
+        UIButton(c, x0 + 20, y0 + 76, x1 - 20, y0 + 91, L"立即同步", B_SYNC_NOW, 0x2e9e4f, !g_syncBusy, F_SMALL);
+        UIButton(c, x0 + 20, y0 + 95, x1 - 20, y0 + 110, L"解除這台裝置的同步", B_SYNC_OFF, 0xb03a3a, true, F_SMALL);
+        Txt((float)x0, (float)y0 + 113, (float)x1, (float)y0 + 124, L"不要把同步碼給別人，拿到的人可以改你的進度", 0x8a96b0, F_SMALL);
+    }
 }
 // 手機版沒有獨立的彈出視窗，在遊戲畫面上方顯示
 static std::vector<std::wstring> g_cpopQ; static std::wstring g_cpop; static u32 g_cpopT0 = 0; static bool g_cpopOn = false;
@@ -1602,7 +1818,7 @@ static void RenderCorePopup(Canvas& c) {
     if (e > 2300) { g_cpopOn = false; return; }
     int w = TW(F_HUD, g_cpop) + 30, h = 20;
     int x0 = (LW - w) / 2, slide = e < 150 ? (int)((150 - e) / 10) : (e > 2050 ? (int)((e - 2050) / 12) : 0);
-    int y0 = 34 - slide;
+    int y0 = (g_ov != OV_NONE ? 2 : 34) - slide;
     for (size_t i = 0; i < g_texts.size();) {   // 蓋掉下面的字
         TextCmd& t = g_texts[i];
         if (t.x1 > x0 && t.x0 < x0 + w && t.y1 > y0 && t.y0 < y0 + h) g_texts.erase(g_texts.begin() + i); else i++;
@@ -1631,6 +1847,7 @@ static void Game_Render(Canvas& c) {
     case OV_QUESTS: RenderQuests(c); break;
     case OV_BOOK: RenderBook(c); break;
     case OV_SETTINGS: RenderSettings(c); break;
+    case OV_SYNC: RenderSync(c); break;
     default: break;
     }
     if (P_IsMobile()) RenderCorePopup(c);

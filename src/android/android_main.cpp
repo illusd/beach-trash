@@ -9,6 +9,9 @@
 #include <time.h>
 #include <unistd.h>
 #include <mutex>
+#include <thread>
+#include <deque>
+#include <jni.h>
 #include "../core.h"
 #include "../softrender.h"
 #include "../audio.h"
@@ -29,6 +32,76 @@ float MeasureW(int font, const std::wstring& s) { return SR_Measure(font, s); }
 void P_Popup(const std::wstring& s) { CorePopup(s); }
 bool P_Fullscreen() { return true; }        // 手機一律全螢幕，用遊戲內回收桶
 bool P_IsMobile() { return true; }
+bool P_IsWeb() { return false; }
+bool P_CanExit() { return true; }
+void P_Minimize() {}
+
+// ---------------------------------------------------------------- 雲端同步 HTTP（透過 JNI 呼叫 HttpURLConnection，背景執行緒）
+static const char* API_BASE = "https://beachtrash.huhm.cc";
+struct HttpRes { int id, status; std::string body; };
+static std::mutex g_hmx;
+static std::deque<HttpRes> g_hres;
+static bool JEx(JNIEnv* e) { if (e->ExceptionCheck()) { e->ExceptionClear(); return true; } return false; }
+static int JniHttp(const std::string& method, const std::string& url, const std::string& body, std::string& out) {
+    JavaVM* vm = g_app->activity->vm; JNIEnv* e = nullptr;
+    if (vm->AttachCurrentThread(&e, nullptr) != JNI_OK || !e) return 0;
+    int status = 0;
+    e->PushLocalFrame(64);
+    do {
+        jclass cURL = e->FindClass("java/net/URL"); if (JEx(e) || !cURL) break;
+        jobject u = e->NewObject(cURL, e->GetMethodID(cURL, "<init>", "(Ljava/lang/String;)V"), e->NewStringUTF(url.c_str())); if (JEx(e)) break;
+        jobject con = e->CallObjectMethod(u, e->GetMethodID(cURL, "openConnection", "()Ljava/net/URLConnection;")); if (JEx(e) || !con) break;
+        jclass cH = e->FindClass("java/net/HttpURLConnection"); if (JEx(e)) break;
+        e->CallVoidMethod(con, e->GetMethodID(cH, "setRequestMethod", "(Ljava/lang/String;)V"), e->NewStringUTF(method.c_str())); if (JEx(e)) break;
+        e->CallVoidMethod(con, e->GetMethodID(cH, "setConnectTimeout", "(I)V"), 7000);
+        e->CallVoidMethod(con, e->GetMethodID(cH, "setReadTimeout", "(I)V"), 9000);
+        e->CallVoidMethod(con, e->GetMethodID(cH, "setRequestProperty", "(Ljava/lang/String;Ljava/lang/String;)V"),
+                          e->NewStringUTF("Content-Type"), e->NewStringUTF("text/plain; charset=utf-8")); if (JEx(e)) break;
+        if (method != "GET") {
+            e->CallVoidMethod(con, e->GetMethodID(cH, "setDoOutput", "(Z)V"), JNI_TRUE);
+            jobject os = e->CallObjectMethod(con, e->GetMethodID(cH, "getOutputStream", "()Ljava/io/OutputStream;")); if (JEx(e) || !os) break;
+            jbyteArray arr = e->NewByteArray((jsize)body.size());
+            e->SetByteArrayRegion(arr, 0, (jsize)body.size(), (const jbyte*)body.data());
+            jclass cOS = e->FindClass("java/io/OutputStream");
+            e->CallVoidMethod(os, e->GetMethodID(cOS, "write", "([B)V"), arr); if (JEx(e)) break;
+            e->CallVoidMethod(os, e->GetMethodID(cOS, "close", "()V")); if (JEx(e)) break;
+        }
+        int code = e->CallIntMethod(con, e->GetMethodID(cH, "getResponseCode", "()I")); if (JEx(e)) break;
+        status = code;
+        jobject is = e->CallObjectMethod(con, e->GetMethodID(cH, code >= 400 ? "getErrorStream" : "getInputStream", "()Ljava/io/InputStream;"));
+        if (JEx(e)) is = nullptr;
+        if (is) {
+            jclass cIS = e->FindClass("java/io/InputStream");
+            jmethodID rd = e->GetMethodID(cIS, "read", "([B)I");
+            jbyteArray buf = e->NewByteArray(8192);
+            for (;;) {
+                int n = e->CallIntMethod(is, rd, buf); if (JEx(e) || n <= 0) break;
+                size_t old = out.size(); out.resize(old + n);
+                e->GetByteArrayRegion(buf, 0, n, (jbyte*)&out[old]);
+                if (out.size() > 1000000) break;
+            }
+            e->CallVoidMethod(is, e->GetMethodID(cIS, "close", "()V")); JEx(e);
+        }
+        e->CallVoidMethod(con, e->GetMethodID(cH, "disconnect", "()V")); JEx(e);
+    } while (0);
+    e->PopLocalFrame(nullptr);
+    vm->DetachCurrentThread();
+    return status;
+}
+void P_Http(int id, const char* method, const std::string& path, const std::string& body, bool) {
+    std::string m = method, url = std::string(API_BASE) + path;
+    std::thread([id, m, url, body]() {
+        HttpRes r{ id, 0, "" };
+        r.status = JniHttp(m, url, body, r.body);
+        std::lock_guard<std::mutex> lk(g_hmx);
+        g_hres.push_back(std::move(r));
+    }).detach();
+}
+static void DrainHttp() {
+    std::deque<HttpRes> q;
+    { std::lock_guard<std::mutex> lk(g_hmx); q.swap(g_hres); }
+    for (auto& r : q) Game_HttpDone(r.id, r.status, r.body);
+}
 void P_ToggleFullscreen() {}
 void P_BeginGhost() {}
 void P_MoveGhost() {}
@@ -136,7 +209,8 @@ static void OnCmd(android_app* app, int32_t cmd) {
         break;
     case APP_CMD_TERM_WINDOW: g_window = nullptr; break;
     case APP_CMD_RESUME: g_resumed = true; g_visible = true; AudioStart(); break;
-    case APP_CMD_PAUSE: g_resumed = false; g_visible = false; SaveNow(); AudioStop(); break;
+    case APP_CMD_PAUSE: g_resumed = false; g_visible = false; SaveNow(); Game_SyncFlush(); AudioStop(); break;
+    case APP_CMD_GAINED_FOCUS: g_nextSync = 0; break;
     case APP_CMD_SAVE_STATE: case APP_CMD_STOP: SaveNow(); break;
     case APP_CMD_LOST_FOCUS: if (g_scene == SC_PLAY && g_mode != GM_CASUAL && g_ov == OV_NONE) g_ov = OV_PAUSE; break;
     case APP_CMD_LOW_MEMORY: g_font.cache.clear(); break;
@@ -173,8 +247,10 @@ void android_main(android_app* app) {
             timeout = (g_window && g_resumed) ? 0 : -1;
         }
         if (app->destroyRequested) { SaveNow(); AudioStop(); return; }
+        DrainHttp();
         if (!(g_window && g_resumed)) continue;
         u32 t0 = Now();
+        DrainHttp();
         Game_Update();
         if (g_dirty && t0 - lastSave > 5000) { SaveNow(); lastSave = t0; }
         DrawFrame();

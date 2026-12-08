@@ -86,10 +86,34 @@ jobs:
           name: BeachTrash-android
           path: build/BeachTrash.apk
 
+  web:
+    name: Web (WebAssembly)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install clang + WASI
+        run: sudo apt-get install -y --no-install-recommends clang-18 lld-18 wasi-libc libc++-18-dev-wasm32 libc++abi-18-dev-wasm32 libclang-rt-18-dev-wasm32 || (sudo apt-get update && sudo apt-get install -y --no-install-recommends clang-18 lld-18 wasi-libc libc++-18-dev-wasm32 libc++abi-18-dev-wasm32 libclang-rt-18-dev-wasm32)
+      - name: Build wasm, screenshots and sprites
+        run: |
+          ./build_web.sh build/web
+          g++ -std=c++17 -O2 -w tools/preview.cpp -o preview
+          g++ -std=c++17 -O2 -w tools/sprites.cpp -o sprites
+          mkdir -p shots/d shots/m spr
+          ./preview shots/d d 1280 720
+          ./preview shots/m m 1600 720
+          ./sprites spr
+          pip install pillow
+          python3 tools/web_assets.py build/web shots/d shots/m spr
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-assets
+          path: build/web-assets.tar.gz
+
   release:
     name: Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, android]
+    needs: [windows, android, web]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -101,3 +125,4 @@ jobs:
           files: |
             dist/BeachTrash-windows/BeachTrash.exe
             dist/BeachTrash-android/BeachTrash.apk
+            dist/web-assets/web-assets.tar.gz

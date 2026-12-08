@@ -9,6 +9,7 @@
 #include <windows.h>
 #include <windowsx.h>
 #include <mmsystem.h>
+#include <winhttp.h>
 #include <shlobj.h>
 #include <shobjidl.h>
 #include <shlwapi.h>
@@ -23,7 +24,7 @@
 
 static const wchar_t* APP_NAME = L"BeachTrash";
 static const wchar_t* RUN_KEY = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-enum { WM_APP_HIDE = WM_APP + 1, WM_APP_SHOW, WM_APP_BAG, WM_APP_TRAY };
+enum { WM_APP_HIDE = WM_APP + 1, WM_APP_SHOW, WM_APP_BAG, WM_APP_TRAY, WM_APP_HTTP };
 enum { ID_FULL = 100, ID_SIZE0, ID_SIZE1, ID_SIZE2, ID_SIZE3, ID_Z0, ID_Z1, ID_Z2, ID_MUTE, ID_AUTOSTART,
        ID_AUTOCASUAL, ID_RESETPOS, ID_HOME, ID_GETBAG, ID_HIDE, ID_EXIT, ID_SHOW, ID_MIN, ID_MUSIC };
 
@@ -55,6 +56,56 @@ float MeasureW(int font, const std::wstring& s) {
 }
 bool P_Fullscreen() { return g_fs; }
 bool P_IsMobile() { return false; }
+bool P_IsWeb() { return false; }
+bool P_CanExit() { return true; }
+void P_Minimize() { ShowWindow(g_hwnd, SW_MINIMIZE); }
+
+// ---------------------------------------------------------------- 雲端同步 HTTP（WinHTTP）
+static const wchar_t* API_HOST = L"beachtrash.huhm.cc";
+struct HttpJob { int id; std::string method, path, body; };
+struct HttpRes { int id, status; std::string body; };
+static std::wstring Widen(const std::string& s) { std::wstring w; for (char ch : s) w += (wchar_t)(unsigned char)ch; return w; }
+static int DoHttp(const HttpJob& j, std::string& out) {
+    int status = 0;
+    HINTERNET ses = WinHttpOpen(L"BeachTrash/2.3", 4 /* AUTOMATIC_PROXY */, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!ses) ses = WinHttpOpen(L"BeachTrash/2.3", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+    if (!ses) return 0;
+    WinHttpSetTimeouts(ses, 6000, 6000, 8000, 8000);
+    HINTERNET con = WinHttpConnect(ses, API_HOST, INTERNET_DEFAULT_HTTPS_PORT, 0);
+    HINTERNET req = con ? WinHttpOpenRequest(con, Widen(j.method).c_str(), Widen(j.path).c_str(), NULL, WINHTTP_NO_REFERER,
+                                             WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE) : NULL;
+    if (req && WinHttpSendRequest(req, L"Content-Type: text/plain; charset=utf-8\r\n", (DWORD)-1L,
+                                  j.body.empty() ? WINHTTP_NO_REQUEST_DATA : (LPVOID)j.body.data(), (DWORD)j.body.size(), (DWORD)j.body.size(), 0)
+        && WinHttpReceiveResponse(req, NULL)) {
+        DWORD code = 0, sz = sizeof(code);
+        WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &code, &sz, WINHTTP_NO_HEADER_INDEX);
+        status = (int)code;
+        DWORD avail = 0;
+        while (WinHttpQueryDataAvailable(req, &avail) && avail > 0 && out.size() < 1000000) {
+            std::string buf(avail, '\0'); DWORD rd = 0;
+            if (!WinHttpReadData(req, &buf[0], avail, &rd) || rd == 0) break;
+            out.append(buf.data(), rd);
+        }
+    }
+    if (req) WinHttpCloseHandle(req);
+    if (con) WinHttpCloseHandle(con);
+    WinHttpCloseHandle(ses);
+    return status;
+}
+static DWORD WINAPI HttpThread(LPVOID p) {
+    HttpJob* j = (HttpJob*)p;
+    HttpRes* r = new HttpRes{ j->id, 0, "" };
+    r->status = DoHttp(*j, r->body);
+    delete j;
+    if (!PostMessageW(g_hwnd, WM_APP_HTTP, 0, (LPARAM)r)) delete r;
+    return 0;
+}
+void P_Http(int id, const char* method, const std::string& path, const std::string& body, bool blocking) {
+    HttpJob* j = new HttpJob{ id, method, path, body };
+    if (blocking) { std::string out; int st = DoHttp(*j, out); delete j; Game_HttpDone(id, st, out); return; }
+    HANDLE t = CreateThread(NULL, 0, HttpThread, j, 0, NULL);
+    if (t) CloseHandle(t); else { delete j; Game_HttpDone(id, 0, ""); }
+}
 void P_Exit() { DestroyWindow(g_hwnd); }
 
 static std::wstring DataDir() {
@@ -640,6 +691,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_APP_HIDE: HideMain(); return 0;
     case WM_APP_SHOW: ShowMain(); return 0;
     case WM_APP_BAG: GetBag(); return 0;
+    case WM_APP_HTTP: { HttpRes* r = (HttpRes*)l; Game_HttpDone(r->id, r->status, r->body); delete r; return 0; }
     case WM_DPICHANGED: {
         g_dpi = HIWORD(w);
         if (!g_fs) { RECT* r = (RECT*)l; int k = WinScale(); SetWindowPos(h, NULL, r->left, r->top, LW * k, LH * k, SWP_NOZORDER | SWP_NOACTIVATE); }
@@ -649,9 +701,10 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (g_fs) { g_fs = false; P_ToggleFullscreen(); }
         else ApplyWindowSize();
         return 0;
-    case WM_QUERYENDSESSION: SaveNow(); return TRUE;
+    case WM_QUERYENDSESSION: SaveNow(); Game_SyncFlush(); return TRUE;
     case WM_DESTROY:
         SaveNow();
+        Game_SyncFlush();
         Shell_NotifyIconW(NIM_DELETE, &g_nid);
         AudioShutdown();
         if (g_hook) UnhookWindowsHookEx(g_hook);

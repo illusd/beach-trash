@@ -9,11 +9,13 @@
 - 商店升級、每日任務、圖鑑、成就、每日登入獎勵、三種沙灘主題（可跟著時間切換）
 - 隨機事件：海鷗、螃蟹、漲潮、黃金時刻、暴風雨
 - 8-bit 背景音樂與音效
-- 電腦版：工作列 + 系統匣圖示、F11 全螢幕、Ctrl+滾輪縮放、Alt+S+P 隱身／Alt+S+T 恢復
+- 雲端同步：設定 → 雲端同步，用 12 位數同步碼讓電腦、手機、網頁共用進度
+- 電腦版：工作列 + 系統匣圖示、右上角暫停／最小化／關閉、F11 全螢幕、Ctrl+滾輪縮放、Alt+S+P 隱身／Alt+S+T 恢復
 
 ## 下載
-到 [Actions](../../actions) 最新一次成功的 Build，下載 `BeachTrash-windows`（exe）或 `BeachTrash-android`（apk）。
-推送 `v*` 標籤時會自動建立 Release。
+- 官網：https://beachtrash.huhm.cc（線上試玩 /demo、下載 /download）
+- [最新 Release](../../releases/latest)：`BeachTrash.exe`、`BeachTrash.apk`
+- 推送 `v*` 標籤時 GitHub Actions 會自動建立 Release。
 
 ## 專案結構
 | 路徑 | 說明 |
@@ -22,6 +24,8 @@
 | `src/softrender.h` | 軟體繪製 + stb_truetype 中文字（Android 版用） |
 | `src/win/` | Windows 平台層（Win32 / GDI） |
 | `src/android/` | Android 平台層（NativeActivity，純 C++，不需要 Java） |
+| `src/web/` | 網頁版平台層（WebAssembly） |
+| `src/audio.h` | 8-bit 背景音樂與音效合成 |
 | `tools/preview.cpp` | 在 Linux 上把每個畫面畫成圖片，檢查排版 |
 | `tools/make_font.py` | 產生手機版內建字型（只含遊戲用到的字） |
 
@@ -29,6 +33,7 @@
 ```sh
 ./build_windows.sh   # 需要 g++-mingw-w64-x86-64-posix
 ./build_android.sh   # 需要 Android SDK + NDK + JDK
+./build_web.sh       # 需要 clang-18、lld-18、wasi-libc、libc++-18-dev-wasm32
 ```
 
 ## Android 簽章（建議設定）
