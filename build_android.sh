@@ -16,7 +16,7 @@ TC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
 GLUE="$NDK/sources/android/native_app_glue"
 API=26
 VERSION_CODE="${VERSION_CODE:-1}"
-VERSION_NAME="${VERSION_NAME:-2.3}"
+VERSION_NAME="${VERSION_NAME:-2.4}"
 OUT="$ROOT/build/android"
 rm -rf "$OUT"; mkdir -p "$OUT/apk/lib"
 echo "SDK=$SDK"; echo "NDK=$NDK"; echo "build-tools=$BT"; echo "platform=$PLAT"

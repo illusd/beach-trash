@@ -24,6 +24,8 @@ void P_Popup(const std::wstring& s);
 bool P_Fullscreen();
 bool P_IsMobile();
 bool P_IsWeb();
+bool P_IsDemo();                 // 網頁試玩版：部分功能、限時
+void P_OpenUrl(const char* url);
 bool P_CanExit();
 void P_Minimize();
 // 非同步 HTTP（路徑相對於官網，例如 /api/sync?code=...）；結果由平台在主執行緒呼叫 Game_HttpDone
@@ -47,7 +49,7 @@ static const int BAG_CX = 236, BAG_BOTTOM = 140;
 static const int BIN_X0 = 202, BIN_X1 = 218, BIN_BOTTOM = 140;
 static const int CASUAL_MAX_X = 198;
 static const int SEA_Y = 63;          // 垃圾漂到這裡就流進海
-static const u32 DRIFT_BASE_MS = 40000;
+static const u32 DRIFT_BASE_MS = 120000;   // 垃圾 2 分鐘沒撿才會流進海
 static const u32 LOAD_MS = 2600;
 static const u32 TA_MS = 60000;
 
@@ -465,14 +467,14 @@ struct SaveData {
 
 enum Scene { SC_LOADING, SC_TITLE, SC_PLAY, SC_RESULT };
 enum GMode { GM_CASUAL, GM_TA, GM_SURV };
-enum Overlay { OV_NONE, OV_SHOP, OV_STATS, OV_HELP, OV_PAUSE, OV_QUESTS, OV_BOOK, OV_SETTINGS, OV_SYNC };
+enum Overlay { OV_NONE, OV_SHOP, OV_STATS, OV_HELP, OV_PAUSE, OV_QUESTS, OV_BOOK, OV_SETTINGS, OV_SYNC, OV_DEMOEND };
 enum DragM { DR_NONE, DR_BAGPRESS, DR_BAG_DESK, DR_BAG_GAME };
-static u32 DriftMs() { return DRIFT_BASE_MS + 10000u * (u32)S.upNet; }
+static u32 DriftMs() { return DRIFT_BASE_MS + 20000u * (u32)S.upNet; }
 enum {
     B_SHOP = 1, B_FULL, B_MENU, B_HOME, B_PAUSE, B_M_CASUAL, B_M_TA, B_M_SURV, B_STATS, B_HELP, B_CLOSE,
     B_BUY0, B_BUY1, B_BUY2, B_BUY3, B_BUY4, B_BUY5, B_RESUME, B_QUITRUN, B_AGAIN, B_TITLE,
     B_QUESTS, B_BOOK, B_SND, B_MUSIC, B_THAUTO, B_AUTOC, B_TH0, B_TH1, B_TH2, B_MORE, B_EXIT, B_GETBAG, B_FSROW, B_CLOSEAPP, B_MINI, B_SYNC, B_SYNC_NEW, B_SYNC_ENTER, B_SYNC_NOW, B_SYNC_OFF, B_SYNC_OK, B_SYNC_BACK,
-    B_KEY0, B_KEY1, B_KEY2, B_KEY3, B_KEY4, B_KEY5, B_KEY6, B_KEY7, B_KEY8, B_KEY9, B_KEYDEL
+    B_DL, B_KEY0, B_KEY1, B_KEY2, B_KEY3, B_KEY4, B_KEY5, B_KEY6, B_KEY7, B_KEY8, B_KEY9, B_KEYDEL
 };
 
 static Scene g_scene = SC_LOADING;
@@ -499,8 +501,12 @@ static int g_score = 0, g_runPicked = 0, g_runReward = 0; static bool g_paused =
 static int g_bagTop = 110;
 static u32 g_noLossMs = 0, g_stormUntil = 0, g_lastThemeCheck = 0, g_lastLossToast = 0; static int g_noLossSec = 0;
 static volatile int g_musicTrack = 0;   // 給音訊執行緒讀
+static const u32 DEMO_MS = 10 * 60 * 1000;   // 試玩版每次可以玩 10 分鐘
+static u32 g_demoPlayMs = 0;
+static bool DemoOver() { return P_IsDemo() && g_demoPlayMs >= DEMO_MS; }
 
 static void Toast(const std::wstring& s, u32 ms = 2300) { g_toast = s; g_toastUntil = Now() + ms; }
+static void DemoLocked(const wchar_t* what) { Toast(std::wstring(what) + L"是完整版功能，到官網下載就能玩", 3000); P_Beep(2); }
 static void Float(float x, float y, const std::wstring& s, u32 col, int font = F_SMALL) { g_floats.push_back({ x, y, s, col, Now(), font }); }
 static void Burst(float x, float y, u32 col, int n) {
     for (int i = 0; i < n; i++) {
@@ -839,11 +845,13 @@ static std::wstring ShopDesc(int i) {
     case 2: return WF(L"丟袋收入 +10%%（目前 +%d%%）", S.upValue * 10);
     case 3: return WF(L"稀有垃圾更常出現、螃蟹變少");
     case 4: return WF(L"點一下多撿周圍 %d 個", S.upSweep + 1);
-    default: return WF(L"垃圾漂流時間 +10 秒（目前 %d 秒）", (int)(DriftMs() / 1000));
+    default: return WF(L"垃圾漂流時間 +20 秒（目前 %d 秒）", (int)(DriftMs() / 1000));
     }
 }
 static u32 AutoInterval() { return (u32)std::max(4, 14 - 2 * S.upAuto) * 1000; }
+static bool ShopLocked(int i) { return P_IsDemo() && i >= 2; }
 static void Buy(int i) {
+    if (ShopLocked(i)) { g_ov = OV_NONE; DemoLocked(SHOP[i].name); return; }
     if (ShopLv(i) >= SHOP[i].maxLv) { Toast(L"已經是最高等級"); return; }
     int p = ShopPrice(i);
     if (S.money < p) { Toast(WF(L"錢不夠！需要 $%d", p)); P_Beep(2); return; }
@@ -1024,6 +1032,7 @@ static void OnButton(int id) {
     case B_AUTOC: S.autoCasual = !S.autoCasual; g_dirty = true; break;
     case B_TH0: case B_TH1: case B_TH2: {
         int t = id - B_TH0;
+        if (P_IsDemo() && t > 0) { g_ov = OV_NONE; DemoLocked(L"夕陽和夜晚主題"); break; }
         if (!(S.themesOwned & (1u << t))) {
             if (S.money < THEMES[t].price) { P_Beep(2); break; }
             S.money -= THEMES[t].price; S.themesOwned |= 1u << t; P_Beep(0);
@@ -1036,7 +1045,7 @@ static void OnButton(int id) {
     case B_GETBAG: GetBag(); break;
     case B_CLOSEAPP: SaveNow(); Game_SyncFlush(); P_Exit(); break;
     case B_MINI: P_Minimize(); break;
-    case B_SYNC: g_ov = OV_SYNC; g_syncEntering = false; g_syncEntry.clear(); break;
+    case B_SYNC: if (P_IsDemo()) { g_ov = OV_NONE; DemoLocked(L"雲端同步"); break; } g_ov = OV_SYNC; g_syncEntering = false; g_syncEntry.clear(); break;
     case B_SYNC_NEW: SyncCreate(); break;
     case B_SYNC_ENTER: g_syncEntering = true; g_syncEntry.clear(); break;
     case B_SYNC_BACK: g_syncEntering = false; break;
@@ -1048,10 +1057,11 @@ static void OnButton(int id) {
     case B_PAUSE: g_ov = OV_PAUSE; break;
     case B_RESUME: g_ov = OV_NONE; g_paused = false; break;
     case B_QUITRUN: LeaveRunToTitle(); break;
-    case B_M_CASUAL: StartCasual(); break;
-    case B_M_TA: StartRun(GM_TA); break;
-    case B_M_SURV: StartRun(GM_SURV); break;
-    case B_AGAIN: StartRun(g_mode); break;
+    case B_M_CASUAL: StartCasual(); if (DemoOver()) g_ov = OV_DEMOEND; break;
+    case B_M_TA: StartRun(GM_TA); if (DemoOver()) g_ov = OV_DEMOEND; break;
+    case B_M_SURV: if (P_IsDemo()) { DemoLocked(L"生存模式"); break; } StartRun(GM_SURV); break;
+    case B_AGAIN: if (P_IsDemo() && g_mode == GM_SURV) break; StartRun(g_mode); if (DemoOver()) g_ov = OV_DEMOEND; break;
+    case B_DL: P_OpenUrl("/download"); break;
     case B_TITLE: LeaveRunToTitle(); break;
     default:
         if (id >= B_BUY0 && id <= B_BUY5) Buy(id - B_BUY0);
@@ -1135,6 +1145,7 @@ static bool Game_WantsHand(float lx, float ly) {
     return HitTrash(lx, ly) >= 0;
 }
 static void Game_Key(int key) {   // 27 = Esc, 'P' = pause, 數字/Backspace/Enter 用在同步碼
+    if (g_ov == OV_DEMOEND) return;
     if (g_ov == OV_SYNC && g_syncEntering) {
         if (key >= '0' && key <= '9') { if (g_syncEntry.size() < 12) g_syncEntry += (char)key; return; }
         if (key == 8) { if (!g_syncEntry.empty()) g_syncEntry.pop_back(); return; }
@@ -1202,6 +1213,10 @@ static void Game_Update() {
 
     if (now - g_lastThemeCheck > 30000 || g_lastThemeCheck == 0) { g_lastThemeCheck = now; AutoTheme(); }
     g_musicTrack = (g_scene == SC_PLAY || g_scene == SC_RESULT) && g_mode != GM_CASUAL ? 1 : (g_themeIdx == 2 ? 2 : 0);
+    if (P_IsDemo() && g_scene == SC_PLAY && g_ov == OV_NONE && g_visible && !g_paused) {
+        g_demoPlayMs += std::min<u32>(dt, 1000);
+        if (DemoOver()) { g_ov = OV_DEMOEND; SaveNow(); }
+    }
     bool frozen = false;
     bool casualSim = g_scene == SC_PLAY && g_mode == GM_CASUAL && g_ov == OV_NONE && g_visible;
     if (casualSim) {
@@ -1316,7 +1331,7 @@ static void DrawTrashLayer(Canvas& c, int frame) {
         const Spr& s = TD[t.type].spr;
         int w = SprW(s, t.lying), h = SprH(s, t.lying);
         for (int x = 1; x <= w; x++) Blend(c, t.x + x, t.y + h, 0x6b4a1e, 0.35f);
-        bool warn = g_scene == SC_PLAY && g_mode != GM_SURV && t.age + 8000 > DriftMs() && ((Now() / 220) & 1);
+        bool warn = g_scene == SC_PLAY && g_mode != GM_SURV && t.age + 15000 > DriftMs() && ((Now() / 220) & 1);
         DrawSpr(c, s, t.x, t.y, t.lying, t.flip, 1, warn ? 0xff2020 : 0xffd23a, warn ? 0.5f : (golden ? 0.3f : 0));
         if ((TD[t.type].rare || golden) && ((frame / 4 + i * 3) % 9) == 0) {
             int sx = t.x + (i * 7) % std::max(1, w), sy = t.y + (i * 5) % std::max(1, h);
@@ -1359,6 +1374,15 @@ static void TopBar(Canvas& c, bool shopBtn) {
     FillR(c, bx, 5, bx + fillw, 9, 0x4fc3f7);
     for (int x = bx; x < bx + fillw; x++) PSet(c, x, 5, 0xa0e8ff);
     Frame(c, bx - 1, 4, bx + bw + 1, 10, 0x0e1620);
+    if (P_IsDemo()) {
+        u32 left = DEMO_MS > g_demoPlayMs ? DEMO_MS - g_demoPlayMs : 0;
+        int sec = (int)((left / 1000) % 60);
+        std::wstring dm = WF(L"試玩 %d:", (int)(left / 60000)) + (sec < 10 ? L"0" : L"") + WF(L"%d", sec);
+        int dw = TW(F_SMALL, dm) + 8, dx = bx + bw + 6;
+        FillR(c, dx, 2, dx + dw, 12, left < 60000 && ((Now() / 300) & 1) ? 0xb03a3a : 0x7a5cd6);
+        Frame(c, dx, 2, dx + dw, 12, 0x0e1620);
+        Txt((float)dx, 2, (float)dx + dw, 12, dm, 0xffffff, F_SMALL);
+    }
     int r = LW - 2;
     if (P_CanExit()) { UIIconButton(c, r - 14, 1, r, 13, 3, B_CLOSEAPP, 0xb03a3a); r -= 16; }
     if (!P_IsMobile() && !P_Fullscreen()) { UIIconButton(c, r - 14, 1, r, 13, 4, B_MINI, 0x45526a); r -= 16; }
@@ -1426,7 +1450,7 @@ static void RenderLoading(Canvas& c, u32 now) {
     int si = std::min(4, (int)(p * 5));
     std::wstring dots(1 + (now / 300) % 3, L'.');
     Txt(0, 115, LW, 125, WF(L"%d%%  ", (int)(p * 100)) + steps[si] + (si < 4 ? dots : L""), 0xffffff, F_SMALL);
-    const wchar_t* tips[] = { L"小提示：垃圾 40 秒沒撿會流進海裡扣錢！", L"小提示：海鷗飛過時點牠，會送你錢", L"小提示：袋子不用裝滿也能丟，但滿袋多 20%", P_IsMobile() ? L"小提示：每天都有 3 個每日任務" : L"小提示：F11 全螢幕，Ctrl+滾輪 縮放" };
+    const wchar_t* tips[] = { L"小提示：垃圾 2 分鐘沒撿會流進海裡扣錢！", L"小提示：海鷗飛過時點牠，會送你錢", L"小提示：袋子不用裝滿也能丟，但滿袋多 20%", P_IsMobile() ? L"小提示：每天都有 3 個每日任務" : L"小提示：F11 全螢幕，Ctrl+滾輪 縮放" };
     Txt(0, 130, LW, 141, tips[(now / 1300) % 4], 0xcfe8ff, F_SMALL);
 }
 
@@ -1458,13 +1482,13 @@ static void RenderTitle(Canvas& c, float t, int frame) {
     BlendR(c, 0, 0, LW, LH, 0x07101c, 0.45f);
     TopBar(c, true);
     Txt(0, 15, LW, 36, L"海灘撿瓶子", 0xffe25a, F_HUGE);
-    Txt(0, 34, LW, 44, L"把沙灘撿乾淨，順便賺點零用錢！", 0xffffff, F_SMALL);
+    Txt(0, 34, LW, 44, P_IsDemo() ? L"網頁試玩版：每次 10 分鐘，完整版請到官網下載" : L"把沙灘撿乾淨，順便賺點零用錢！", P_IsDemo() ? 0xffe25a : 0xffffff, F_SMALL);
     int cw = 74, gap = 7, x = (LW - cw * 3 - gap * 2) / 2, y0 = 47, y1 = 120;
     ModeCard(c, x, y0, x + cw, y1, B_M_CASUAL, L"休閒模式", L"裝袋換錢", L"別讓垃圾漂回海", WF(L"沙灘上 %d 個", (int)g_trash.size()), 0x2e9e4f, 0);
     x += cw + gap;
     ModeCard(c, x, y0, x + cw, y1, B_M_TA, L"限時挑戰", L"60 秒狂撿", L"連擊越高分越多", WF(L"最高 %d 分", S.bestTA), 0xe08a1e, 1);
     x += cw + gap;
-    ModeCard(c, x, y0, x + cw, y1, B_M_SURV, L"生存模式", L"垃圾越來越快", L"滿 50 個就輸", WF(L"最久 %d 秒", S.bestSurvSec), 0xd64545, 2);
+    ModeCard(c, x, y0, x + cw, y1, B_M_SURV, L"生存模式", L"垃圾越來越快", L"滿 50 個就輸", P_IsDemo() ? std::wstring(L"完整版限定") : WF(L"最久 %d 秒", S.bestSurvSec), P_IsDemo() ? 0x6f7b88 : 0xd64545, 2);
     int bw = 44, bx = (LW - bw * 5 - 16) / 2;
     EnsureQuests();
     int qleft = 3 - (int)(((S.qDone >> 0) & 1) + ((S.qDone >> 1) & 1) + ((S.qDone >> 2) & 1));
@@ -1626,7 +1650,8 @@ static void RenderShop(Canvas& c) {
         Txt((float)x0 + 27, (float)y + 9, (float)x1 - 60, (float)y + 18, ShopDesc(i), 0xb8c8e8, F_SMALL, 1);
         bool maxed = lv >= SHOP[i].maxLv;
         int p = ShopPrice(i);
-        UIButton(c, x1 - 55, y + 2, x1 - 9, y + 15, maxed ? std::wstring(L"已滿級") : WF(L"$%d", p), B_BUY0 + i, 0x2e9e4f, !maxed && S.money >= p);
+        if (ShopLocked(i)) UIButton(c, x1 - 55, y + 2, x1 - 9, y + 15, L"完整版", B_BUY0 + i, 0x7a5cd6, true);
+        else UIButton(c, x1 - 55, y + 2, x1 - 9, y + 15, maxed ? std::wstring(L"已滿級") : WF(L"$%d", p), B_BUY0 + i, 0x2e9e4f, !maxed && S.money >= p);
         y += rh;
     }
 }
@@ -1655,7 +1680,7 @@ static void RenderHelp(Canvas& c) {
     int x0 = 10, x1 = LW - 10, y0 = 6, y1 = LH - 6;
     OverlayFrame(c, x0, y0, x1, y1, L"玩法說明");
     const wchar_t* LM[] = {
-        L"・每 3 秒沖上一個垃圾，會慢慢漂向海；40 秒沒撿就流進海扣 $1",
+        L"・每 3 秒沖上一個垃圾（最多 50 個），慢慢漂向海；2 分鐘沒撿就流進海扣 $1",
         L"・點右下角「拿袋子」（永遠只有一個），點垃圾裝進袋子",
         L"・把袋子拖到綠色回收桶丟掉換錢，不用裝滿也能丟",
         L"・裝滿再丟多 20%；連擊、漂流瓶、黃金時刻都有獎勵",
@@ -1667,7 +1692,7 @@ static void RenderHelp(Canvas& c) {
         L"・電腦版（exe）和手機版功能一樣",
     };
     const wchar_t* L_[] = {
-        L"・每 3 秒沖上一個垃圾，會慢慢漂向海；40 秒沒撿就流進海扣 $1",
+        L"・每 3 秒沖上一個垃圾（最多 50 個），慢慢漂向海；2 分鐘沒撿就流進海扣 $1",
         L"・Alt+T+C 拿垃圾袋（永遠只有一個），點垃圾裝進袋子",
         L"・袋子拖到桌面「資源回收筒」丟掉換錢，不用裝滿也能丟",
         L"・全螢幕時改用遊戲裡的綠色回收桶；裝滿再丟多 20%",
@@ -1765,7 +1790,8 @@ static void RenderSettings(Canvas& c) {
     }
     y += 37;
     int bw2 = (x1 - x0 - 15) / 2;
-    UIButton(c, x0 + 6, y, x0 + 6 + bw2, y + 14, S.syncCode.empty() ? std::wstring(L"雲端同步（未設定）") : std::wstring(L"雲端同步（已連結）"), B_SYNC, 0x1e9aa8);
+    UIButton(c, x0 + 6, y, x0 + 6 + bw2, y + 14, P_IsDemo() ? std::wstring(L"雲端同步（完整版）") : S.syncCode.empty() ? std::wstring(L"雲端同步（未設定）") : std::wstring(L"雲端同步（已連結）"), B_SYNC, P_IsDemo() ? 0x7a5cd6 : 0x1e9aa8);
+    if (P_IsDemo()) UIButton(c, x1 - 6 - bw2, y, x1 - 6, y + 14, L"下載完整版", B_DL, 0xe08a1e);
     if (!P_IsMobile()) UIButton(c, x1 - 6 - bw2, y, x1 - 6, y + 14, L"更多選項（視窗、開機）", B_MORE, 0x45526a);
     else if (P_CanExit()) UIButton(c, x1 - 6 - bw2, y, x1 - 6, y + 14, L"離開遊戲", B_EXIT, 0xb03a3a);
 }
@@ -1806,6 +1832,18 @@ static void RenderSync(Canvas& c) {
         UIButton(c, x0 + 20, y0 + 95, x1 - 20, y0 + 110, L"解除這台裝置的同步", B_SYNC_OFF, 0xb03a3a, true, F_SMALL);
         Txt((float)x0, (float)y0 + 113, (float)x1, (float)y0 + 124, L"不要把同步碼給別人，拿到的人可以改你的進度", 0x8a96b0, F_SMALL);
     }
+}
+static void RenderDemoEnd(Canvas& c) {
+    g_btns.clear(); g_texts.clear();
+    BlendR(c, 0, 0, LW, LH, 0x05080f, 0.6f);
+    int x0 = 40, x1 = LW - 40, y0 = 22, y1 = LH - 18;
+    WoodPanel(c, x0, y0, x1, y1);
+    Txt((float)x0, (float)y0 + 6, (float)x1, (float)y0 + 22, L"試玩時間到！", 0xffe25a, F_BIG);
+    Txt((float)x0, (float)y0 + 26, (float)x1, (float)y0 + 36, L"喜歡的話，下載完整版繼續玩：", 0xffffff, F_SMALL);
+    Txt((float)x0, (float)y0 + 37, (float)x1, (float)y0 + 47, L"不限時間、生存模式、全部升級和主題、雲端同步", 0xb8c8e8, F_SMALL);
+    DrawSpr(c, TD[0].spr, LW / 2 - 30, y0 + 51); DrawSpr(c, SP_CRAB[0], LW / 2 - 6, y0 + 57); DrawSpr(c, SP_COIN, LW / 2 + 18, y0 + 56);
+    UIButton(c, x0 + 14, y1 - 22, LW / 2 - 4, y1 - 8, L"下載完整版", B_DL, 0xe08a1e, true, F_HUD);
+    UIButton(c, LW / 2 + 4, y1 - 22, x1 - 14, y1 - 8, L"回首頁", B_TITLE, 0x45526a, true, F_HUD);
 }
 // 手機版沒有獨立的彈出視窗，在遊戲畫面上方顯示
 static std::vector<std::wstring> g_cpopQ; static std::wstring g_cpop; static u32 g_cpopT0 = 0; static bool g_cpopOn = false;
@@ -1848,6 +1886,7 @@ static void Game_Render(Canvas& c) {
     case OV_BOOK: RenderBook(c); break;
     case OV_SETTINGS: RenderSettings(c); break;
     case OV_SYNC: RenderSync(c); break;
+    case OV_DEMOEND: RenderDemoEnd(c); break;
     default: break;
     }
     if (P_IsMobile()) RenderCorePopup(c);

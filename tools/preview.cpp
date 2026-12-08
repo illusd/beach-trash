@@ -10,6 +10,8 @@ void P_Popup(const std::wstring& s) { if (g_mobile) CorePopup(s); }
 bool P_Fullscreen() { return g_mobile || g_fsFake; }
 bool P_IsMobile() { return g_mobile; }
 bool P_IsWeb() { return false; }
+bool P_IsDemo() { return getenv("BT_DEMO") != nullptr; }
+void P_OpenUrl(const char*) {}
 bool P_CanExit() { return true; }
 void P_Minimize() {}
 void P_Http(int, const char*, const std::string&, const std::string&, bool) {}

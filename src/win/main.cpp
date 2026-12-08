@@ -57,6 +57,8 @@ float MeasureW(int font, const std::wstring& s) {
 bool P_Fullscreen() { return g_fs; }
 bool P_IsMobile() { return false; }
 bool P_IsWeb() { return false; }
+bool P_IsDemo() { return false; }
+void P_OpenUrl(const char* url) { std::wstring u = L"https://beachtrash.huhm.cc"; for (const char* p = url; *p; p++) u += (wchar_t)*p; ShellExecuteW(NULL, L"open", u.c_str(), NULL, NULL, SW_SHOWNORMAL); }
 bool P_CanExit() { return true; }
 void P_Minimize() { ShowWindow(g_hwnd, SW_MINIMIZE); }
 

@@ -3,6 +3,7 @@
 u32 Now() { return 0; }
 float MeasureW(int f, const std::wstring& s) { return s.size() * FONT_PX[f]; }
 void P_Popup(const std::wstring&) {} bool P_Fullscreen() { return false; } bool P_IsMobile() { return false; } bool P_IsWeb() { return false; }
+bool P_IsDemo() { return false; } void P_OpenUrl(const char*) {}
 bool P_CanExit() { return false; } void P_Minimize() {} void P_Http(int, const char*, const std::string&, const std::string&, bool) {}
 void P_ToggleFullscreen() {} void P_Beep(int) {} void P_BeginGhost() {} void P_MoveGhost() {} int P_EndGhost() { return 0; }
 void P_ShowMenu() {} void P_Exit() {} void P_SaveFile(const std::string&) {} std::string P_LoadFile() { return ""; }

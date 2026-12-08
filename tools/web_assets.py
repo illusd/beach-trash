@@ -19,8 +19,8 @@ for f in os.listdir(spr_dir):
 pick = {'02_title': 'title', '04_casual': 'casual', '04b_storm_drift': 'storm', '08_shop': 'shop', '12_timeattack': 'timeattack',
         '07_book': 'book', '11_night': 'night', '06_quests': 'quests', '09c_sync_linked': 'sync'}
 for k, v in pick.items():
-    Image.open(os.path.join(shots_d, k + '.ppm')).convert('RGB').save(os.path.join(out, 'assets/shots', v + '.webp'), quality=88, method=6)
-Image.open(os.path.join(shots_m, '03_casual_nobag.ppm')).convert('RGB').save(os.path.join(out, 'assets/shots/mobile.webp'), quality=85, method=6)
+    Image.open(os.path.join(shots_d, k + '.ppm')).convert('RGB').save(os.path.join(out, 'assets/shots', v + '.webp'), lossless=True, method=6)
+Image.open(os.path.join(shots_m, '03_casual_nobag.ppm')).convert('RGB').save(os.path.join(out, 'assets/shots/mobile.webp'), lossless=True, method=6)
 icon = Image.open('src/android/res/mipmap-xxxhdpi/ic_launcher.png')
 icon.save(os.path.join(out, 'assets/img/icon.png')); icon.resize((64, 64), Image.NEAREST).save(os.path.join(out, 'favicon.png'))
 with tarfile.open('build/web-assets.tar.gz', 'w:gz') as t:

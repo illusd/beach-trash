@@ -13,6 +13,7 @@ IMPORT("js_load_len") int js_load_len();
 IMPORT("js_load") void js_load(char* p);
 IMPORT("js_http") void js_http(int id, const char* method, const char* path, int plen, const char* body, int blen, int keepalive);
 IMPORT("js_fullscreen") void js_fullscreen();
+IMPORT("js_open_url") void js_open_url(const char* p, int n);
 }
 // libc++ 需要的例外處理符號（這裡不使用例外）
 extern "C" void* __cxa_allocate_exception(size_t) { abort(); }
@@ -25,6 +26,8 @@ void P_Popup(const std::wstring& s) { CorePopup(s); }
 bool P_Fullscreen() { return true; }
 bool P_IsMobile() { return true; }
 bool P_IsWeb() { return true; }
+bool P_IsDemo() { return true; }
+void P_OpenUrl(const char* url) { js_open_url(url, (int)strlen(url)); }
 bool P_CanExit() { return false; }
 void P_Minimize() {}
 void P_ToggleFullscreen() { js_fullscreen(); }

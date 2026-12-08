@@ -33,6 +33,8 @@ void P_Popup(const std::wstring& s) { CorePopup(s); }
 bool P_Fullscreen() { return true; }        // 手機一律全螢幕，用遊戲內回收桶
 bool P_IsMobile() { return true; }
 bool P_IsWeb() { return false; }
+bool P_IsDemo() { return false; }
+void P_OpenUrl(const char*) {}
 bool P_CanExit() { return true; }
 void P_Minimize() {}
 
