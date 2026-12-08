@@ -17,13 +17,15 @@
 #include <servprov.h>
 #include <gdiplus.h>
 #include <deque>
+#include <mutex>
 #include "../core.h"
+#include "../audio.h"
 
 static const wchar_t* APP_NAME = L"BeachTrash";
 static const wchar_t* RUN_KEY = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-enum { WM_APP_HIDE = WM_APP + 1, WM_APP_SHOW, WM_APP_BAG };
+enum { WM_APP_HIDE = WM_APP + 1, WM_APP_SHOW, WM_APP_BAG, WM_APP_TRAY };
 enum { ID_FULL = 100, ID_SIZE0, ID_SIZE1, ID_SIZE2, ID_SIZE3, ID_Z0, ID_Z1, ID_Z2, ID_MUTE, ID_AUTOSTART,
-       ID_AUTOCASUAL, ID_RESETPOS, ID_HOME, ID_GETBAG, ID_HIDE, ID_EXIT };
+       ID_AUTOCASUAL, ID_RESETPOS, ID_HOME, ID_GETBAG, ID_HIDE, ID_EXIT, ID_SHOW, ID_MIN, ID_MUSIC };
 
 static HINSTANCE g_inst;
 static HWND g_hwnd, g_ghost, g_pop;
@@ -98,40 +100,79 @@ std::string P_LoadFile() {
     return s;
 }
 
-// ---------------------------------------------------------------- 音效（記憶體中合成的 8-bit 聲音）
-static std::vector<char> g_snd[4];
-static void MakeWav(std::vector<char>& out, std::initializer_list<std::pair<float, int>> notes, float vol) {
-    const int SR = 22050;
-    std::vector<short> pcm;
-    for (auto& n : notes) {
-        int len = SR * n.second / 1000;
-        for (int i = 0; i < len; i++) {
-            float env = 1.f - (float)i / len;
-            float ph = fmodf(i * n.first / SR, 1.f);
-            float v = n.first > 0 ? (ph < 0.5f ? 1.f : -1.f) : 0.f;
-            pcm.push_back((short)(v * env * vol * 32767));
-        }
+// ---------------------------------------------------------------- 音訊（waveOut 串流：背景音樂 + 音效）
+static Synth g_synth;
+static std::mutex g_amx;
+static HWAVEOUT g_wo = nullptr;
+static HANDLE g_aev = nullptr, g_athread = nullptr;
+static volatile bool g_aquit = false;
+static const int AFR = 1024, ANB = 4;
+static WAVEHDR g_wh[ANB];
+static short g_wbuf[ANB][AFR];
+static void FillBuf(int i) {
+    float tmp[AFR];
+    {
+        std::lock_guard<std::mutex> lk(g_amx);
+        g_synth.Render(tmp, AFR, g_musicTrack, !S.musicOff && g_visible, !S.mute);
     }
-    int dataBytes = (int)pcm.size() * 2;
-    out.resize(44 + dataBytes);
-    char* p = out.data();
-    auto w32 = [&](int off, int v) { memcpy(p + off, &v, 4); };
-    auto w16 = [&](int off, short v) { memcpy(p + off, &v, 2); };
-    memcpy(p, "RIFF", 4); w32(4, 36 + dataBytes); memcpy(p + 8, "WAVEfmt ", 8);
-    w32(16, 16); w16(20, 1); w16(22, 1); w32(24, SR); w32(28, SR * 2); w16(32, 2); w16(34, 16);
-    memcpy(p + 36, "data", 4); w32(40, dataBytes);
-    memcpy(p + 44, pcm.data(), dataBytes);
+    for (int k = 0; k < AFR; k++) g_wbuf[i][k] = (short)(tmp[k] * 30000);
+    g_wh[i].dwFlags &= ~WHDR_DONE;
+    waveOutWrite(g_wo, &g_wh[i], sizeof(WAVEHDR));
 }
-static void InitSounds() {
-    MakeWav(g_snd[0], { {988, 70}, {1319, 160} }, 0.18f);                       // 錢
-    MakeWav(g_snd[1], { {523, 70}, {659, 70}, {784, 70}, {1047, 180} }, 0.16f);  // 升級
-    MakeWav(g_snd[2], { {196, 90}, {147, 140} }, 0.16f);                        // 錯誤
-    MakeWav(g_snd[3], { {1568, 35} }, 0.10f);                                   // 撿起
+static DWORD WINAPI AudioThread(LPVOID) {
+    for (int i = 0; i < ANB; i++) FillBuf(i);
+    while (!g_aquit) {
+        WaitForSingleObject(g_aev, 200);
+        for (int i = 0; i < ANB && !g_aquit; i++) if (g_wh[i].dwFlags & WHDR_DONE) FillBuf(i);
+    }
+    return 0;
+}
+static void AudioInit() {
+    WAVEFORMATEX f = {};
+    f.wFormatTag = WAVE_FORMAT_PCM; f.nChannels = 1; f.nSamplesPerSec = 44100; f.wBitsPerSample = 16;
+    f.nBlockAlign = 2; f.nAvgBytesPerSec = 88200;
+    g_synth.Init(44100);
+    g_aev = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (waveOutOpen(&g_wo, WAVE_MAPPER, &f, (DWORD_PTR)g_aev, 0, CALLBACK_EVENT) != MMSYSERR_NOERROR) { g_wo = nullptr; return; }
+    for (int i = 0; i < ANB; i++) {
+        g_wh[i] = {}; g_wh[i].lpData = (LPSTR)g_wbuf[i]; g_wh[i].dwBufferLength = AFR * 2;
+        waveOutPrepareHeader(g_wo, &g_wh[i], sizeof(WAVEHDR));
+    }
+    g_athread = CreateThread(NULL, 0, AudioThread, NULL, 0, NULL);
+}
+static void AudioShutdown() {
+    if (!g_wo) return;
+    g_aquit = true; SetEvent(g_aev);
+    if (g_athread) { WaitForSingleObject(g_athread, 1000); CloseHandle(g_athread); }
+    waveOutReset(g_wo);
+    for (int i = 0; i < ANB; i++) waveOutUnprepareHeader(g_wo, &g_wh[i], sizeof(WAVEHDR));
+    waveOutClose(g_wo); g_wo = nullptr;
 }
 void P_Beep(int kind) {
-    if (S.mute || kind < 0 || kind > 3) return;
-    PlaySoundW((LPCWSTR)g_snd[kind].data(), NULL, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+    if (S.mute || !g_wo) return;
+    std::lock_guard<std::mutex> lk(g_amx);
+    g_synth.Play(kind);
 }
+
+// ---------------------------------------------------------------- 系統匣圖示 / 顯示視窗
+static NOTIFYICONDATAW g_nid;
+static UINT g_msgTaskbarCreated;
+static void TrayAdd() {
+    g_nid = {}; g_nid.cbSize = sizeof(g_nid); g_nid.hWnd = g_hwnd; g_nid.uID = 1;
+    g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP; g_nid.uCallbackMessage = WM_APP_TRAY;
+    g_nid.hIcon = LoadIconW(g_inst, MAKEINTRESOURCEW(1));
+    wcscpy(g_nid.szTip, L"海灘撿瓶子（點我顯示）");
+    Shell_NotifyIconW(NIM_ADD, &g_nid);
+}
+static void ApplyZ();
+static void ShowMain() {
+    g_visible = true;
+    ShowWindow(g_hwnd, IsIconic(g_hwnd) ? SW_RESTORE : SW_SHOW);
+    SetForegroundWindow(g_hwnd);
+    ApplyZ();
+    InvalidateRect(g_hwnd, NULL, FALSE);
+}
+static void HideMain() { ShowWindow(g_hwnd, SW_HIDE); ShowWindow(g_ghost, SW_HIDE); g_visible = false; SaveNow(); }
 
 // ---------------------------------------------------------------- 開機自動啟動
 static bool GetAutostart() {
@@ -439,10 +480,12 @@ void P_ShowMenu() {
     AppendMenuW(m, MF_POPUP, (UINT_PTR)mz, L"視窗層級");
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     AppendMenuW(m, MF_STRING | (S.hasBag ? MF_GRAYED : 0), ID_GETBAG, L"取得垃圾袋\tAlt+T+C");
-    AppendMenuW(m, MF_STRING, ID_HIDE, L"隱身\tAlt+S+P（恢復 Alt+S+T）");
+    AppendMenuW(m, MF_STRING, ID_MIN, L"最小化到工作列");
+    AppendMenuW(m, MF_STRING, ID_HIDE, L"隱身\tAlt+S+P（恢復 Alt+S+T 或點系統匣圖示）");
     AppendMenuW(m, MF_STRING, ID_HOME, L"回首頁");
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
     AppendMenuW(m, MF_STRING | (S.mute ? 0 : MF_CHECKED), ID_MUTE, L"音效");
+    AppendMenuW(m, MF_STRING | (S.musicOff ? 0 : MF_CHECKED), ID_MUSIC, L"背景音樂");
     AppendMenuW(m, MF_STRING | (GetAutostart() ? MF_CHECKED : 0), ID_AUTOSTART, L"開機自動啟動");
     AppendMenuW(m, MF_STRING | (S.autoCasual ? MF_CHECKED : 0), ID_AUTOCASUAL, L"啟動時直接進入休閒模式");
     AppendMenuW(m, MF_STRING | (g_fs ? MF_GRAYED : 0), ID_RESETPOS, L"移回右下角");
@@ -461,6 +504,9 @@ void P_ShowMenu() {
     case ID_HIDE: PostMessageW(g_hwnd, WM_APP_HIDE, 0, 0); break;
     case ID_HOME: LeaveRunToTitle(); break;
     case ID_MUTE: S.mute = !S.mute; g_dirty = true; break;
+    case ID_MUSIC: S.musicOff = !S.musicOff; g_dirty = true; break;
+    case ID_MIN: ShowWindow(g_hwnd, SW_MINIMIZE); break;
+    case ID_SHOW: ShowMain(); break;
     case ID_AUTOSTART: SetAutostart(!GetAutostart()); break;
     case ID_AUTOCASUAL: S.autoCasual = !S.autoCasual; g_dirty = true; break;
     case ID_RESETPOS: { int x, y; DefaultPos(&x, &y); SetWindowPos(g_hwnd, NULL, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); S.winx = x; S.winy = y; g_dirty = true; break; }
@@ -500,7 +546,24 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
     case WM_PAINT: { PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps); Paint(dc); EndPaint(h, &ps); return 0; }
     case WM_ERASEBKGND: return 1;
-    case WM_SIZE: Layout(); InvalidateRect(h, NULL, FALSE); return 0;
+    case WM_SIZE:
+        if (w == SIZE_MINIMIZED) { g_visible = false; SaveNow(); return 0; }
+        if (IsWindowVisible(h)) g_visible = true;
+        Layout(); InvalidateRect(h, NULL, FALSE); return 0;
+    case WM_APP_TRAY:
+        if (LOWORD(l) == WM_LBUTTONUP) { if (IsWindowVisible(h) && !IsIconic(h)) SetForegroundWindow(h); else ShowMain(); }
+        else if (LOWORD(l) == WM_RBUTTONUP) {
+            HMENU m = CreatePopupMenu();
+            AppendMenuW(m, MF_STRING, ID_SHOW, L"顯示遊戲");
+            AppendMenuW(m, MF_STRING, ID_HIDE, L"隱身");
+            AppendMenuW(m, MF_SEPARATOR, 0, NULL);
+            AppendMenuW(m, MF_STRING, ID_EXIT, L"結束");
+            POINT p; GetCursorPos(&p); SetForegroundWindow(h);
+            int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, h, NULL);
+            PostMessageW(h, WM_NULL, 0, 0); DestroyMenu(m);
+            if (cmd == ID_SHOW) ShowMain(); else if (cmd == ID_HIDE) HideMain(); else if (cmd == ID_EXIT) DestroyWindow(h);
+        }
+        return 0;
     case WM_MOUSEACTIVATE: return (S.zmode == 2 && !g_fs) ? MA_NOACTIVATE : MA_ACTIVATE;
     case WM_WINDOWPOSCHANGING:
         if (S.zmode == 2 && !g_fs) { WINDOWPOS* wp = (WINDOWPOS*)l; wp->hwndInsertAfter = HWND_BOTTOM; wp->flags &= ~SWP_NOZORDER; }
@@ -574,8 +637,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         else if (w == VK_ESCAPE) Game_Key(27);
         else if (w == 'P') Game_Key('P');
         return 0;
-    case WM_APP_HIDE: ShowWindow(h, SW_HIDE); ShowWindow(g_ghost, SW_HIDE); g_visible = false; return 0;
-    case WM_APP_SHOW: g_visible = true; ShowWindow(h, SW_SHOWNOACTIVATE); ApplyZ(); InvalidateRect(h, NULL, FALSE); return 0;
+    case WM_APP_HIDE: HideMain(); return 0;
+    case WM_APP_SHOW: ShowMain(); return 0;
     case WM_APP_BAG: GetBag(); return 0;
     case WM_DPICHANGED: {
         g_dpi = HIWORD(w);
@@ -589,10 +652,13 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_QUERYENDSESSION: SaveNow(); return TRUE;
     case WM_DESTROY:
         SaveNow();
+        Shell_NotifyIconW(NIM_DELETE, &g_nid);
+        AudioShutdown();
         if (g_hook) UnhookWindowsHookEx(g_hook);
         PostQuitMessage(0);
         return 0;
     }
+    if (m == g_msgTaskbarCreated && g_msgTaskbarCreated) { TrayAdd(); return 0; }
     return DefWindowProcW(h, m, w, l);
 }
 
@@ -630,7 +696,11 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int) {
     HANDLE mtx = CreateMutexW(NULL, TRUE, L"Local\\BeachTrash_SingleInstance");
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         HWND other = FindWindowW(L"BeachTrashWidget", NULL);
-        if (other) PostMessageW(other, WM_APP_SHOW, 0, 0);
+        if (other) {   // 已經開著：把原本的視窗叫到最前面
+            DWORD pid = 0; GetWindowThreadProcessId(other, &pid);
+            AllowSetForegroundWindow(pid);
+            PostMessageW(other, WM_APP_SHOW, 0, 0);
+        }
         return 0;
     }
     PFN_SetDpiCtx sdc = (PFN_SetDpiCtx)GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetProcessDpiAwarenessContext");
@@ -639,7 +709,6 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int) {
     ULONG_PTR gdipTok; Gdiplus::GdiplusStartupInput gsi; Gdiplus::GdiplusStartup(&gdipTok, &gsi, NULL);
     srand((unsigned)time(nullptr) ^ GetTickCount());
     g_measDC = CreateCompatibleDC(NULL);
-    InitSounds();
     g_customBg = LoadCustomBackground();
     Game_Init();
 
@@ -656,8 +725,9 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int) {
     int x = S.winx, y = S.winy;
     RECT test = { x, y, x + LW * k, y + LH * k };
     if (x == INT_MIN || !MonitorFromRect(&test, MONITOR_DEFAULTTONULL)) DefaultPos(&x, &y);
-    g_hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | (S.zmode == 1 ? WS_EX_TOPMOST : 0), wc.lpszClassName, L"海灘撿瓶子",
-        WS_POPUP, x, y, LW * k, LH * k, NULL, NULL, hi, NULL);
+    g_hwnd = CreateWindowExW(WS_EX_APPWINDOW | (S.zmode == 1 ? WS_EX_TOPMOST : 0), wc.lpszClassName, L"海灘撿瓶子",
+        WS_POPUP | WS_MINIMIZEBOX | WS_SYSMENU, x, y, LW * k, LH * k, NULL, NULL, hi, NULL);
+    g_msgTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
     int d2 = QueryDpi(g_hwnd);
     if (d2 != g_dpi) { g_dpi = d2; ApplyWindowSize(); }
     Layout();
@@ -667,8 +737,11 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int) {
     g_pop = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
         pc.lpszClassName, L"", WS_POPUP, 0, 0, 10, 10, NULL, NULL, hi, NULL);
 
-    ShowWindow(g_hwnd, SW_SHOWNOACTIVATE);
+    ShowWindow(g_hwnd, SW_SHOW);
+    SetForegroundWindow(g_hwnd);
     ApplyZ();
+    TrayAdd();
+    AudioInit();
     g_lastSave = GetTickCount();
     SetTimer(g_hwnd, 1, 33, NULL);
     g_hook = SetWindowsHookExW(WH_KEYBOARD_LL, KbProc, hi, 0);

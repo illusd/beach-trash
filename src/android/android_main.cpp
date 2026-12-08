@@ -2,6 +2,7 @@
 #include <android_native_app_glue.h>
 #include <android/native_window.h>
 #include <android/native_activity.h>
+#include <android/window.h>
 #include <android/asset_manager.h>
 #include <android/log.h>
 #include <aaudio/AAudio.h>
@@ -10,6 +11,7 @@
 #include <mutex>
 #include "../core.h"
 #include "../softrender.h"
+#include "../audio.h"
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "BeachTrash", __VA_ARGS__)
 
@@ -52,35 +54,13 @@ std::string P_LoadFile() {
     return s;
 }
 
-// ---------------------------------------------------------------- 音效（AAudio + 8-bit 方波）
+// ---------------------------------------------------------------- 音訊（AAudio：背景音樂 + 音效）
 static AAudioStream* g_stream = nullptr;
-static std::vector<float> g_snd[4];
-struct Voice { int snd; size_t pos; };
-static Voice g_voices[8]; static int g_nv = 0;
+static Synth g_synth;
 static std::mutex g_amx;
-static void MakeSnd(std::vector<float>& out, int sr, std::initializer_list<std::pair<float, int>> notes, float vol) {
-    out.clear();
-    for (auto& n : notes) {
-        int len = sr * n.second / 1000;
-        for (int i = 0; i < len; i++) {
-            float env = 1.f - (float)i / len, ph = fmodf(i * n.first / sr, 1.f);
-            out.push_back((ph < 0.5f ? 1.f : -1.f) * env * vol);
-        }
-    }
-}
 static aaudio_data_callback_result_t AudioCb(AAudioStream*, void*, void* data, int32_t frames) {
-    float* out = (float*)data;
-    memset(out, 0, frames * sizeof(float));
-    if (g_amx.try_lock()) {
-        for (int v = 0; v < g_nv;) {
-            Voice& vo = g_voices[v];
-            const std::vector<float>& s = g_snd[vo.snd];
-            for (int i = 0; i < frames && vo.pos < s.size(); i++) out[i] += s[vo.pos++];
-            if (vo.pos >= s.size()) g_voices[v] = g_voices[--g_nv]; else v++;
-        }
-        g_amx.unlock();
-    }
-    for (int i = 0; i < frames; i++) out[i] = std::max(-1.f, std::min(1.f, out[i]));
+    std::lock_guard<std::mutex> lk(g_amx);
+    g_synth.Render((float*)data, frames, g_musicTrack, !S.musicOff, !S.mute);
     return AAUDIO_CALLBACK_RESULT_CONTINUE;
 }
 static void AudioStart() {
@@ -96,16 +76,7 @@ static void AudioStart() {
     if (AAudioStreamBuilder_openStream(b, &g_stream) != AAUDIO_OK) g_stream = nullptr;
     AAudioStreamBuilder_delete(b);
     if (!g_stream) return;
-    int sr = AAudioStream_getSampleRate(g_stream);
-    if (sr <= 0) sr = 48000;
-    {
-        std::lock_guard<std::mutex> lk(g_amx);
-        MakeSnd(g_snd[0], sr, { {988, 70}, {1319, 160} }, 0.18f);
-        MakeSnd(g_snd[1], sr, { {523, 70}, {659, 70}, {784, 70}, {1047, 180} }, 0.16f);
-        MakeSnd(g_snd[2], sr, { {196, 90}, {147, 140} }, 0.16f);
-        MakeSnd(g_snd[3], sr, { {1568, 35} }, 0.10f);
-        g_nv = 0;
-    }
+    { std::lock_guard<std::mutex> lk(g_amx); g_synth.Init(AAudioStream_getSampleRate(g_stream)); }
     AAudioStream_requestStart(g_stream);
 }
 static void AudioStop() {
@@ -115,9 +86,9 @@ static void AudioStop() {
     g_stream = nullptr;
 }
 void P_Beep(int kind) {
-    if (S.mute || kind < 0 || kind > 3 || !g_stream) return;
+    if (S.mute || !g_stream) return;
     std::lock_guard<std::mutex> lk(g_amx);
-    if (g_nv < 8) g_voices[g_nv++] = { kind, 0 };
+    g_synth.Play(kind);
 }
 
 // ---------------------------------------------------------------- 字型

@@ -41,6 +41,11 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 10 && !g_trash.empty(); i++) { PickAt((int)g_trash.size() - 1); g_now += 300; Game_Update(); }
     g_goldenUntil = g_now + 12000; g_crabs.push_back({ 90, 110, 1, g_now, false }); g_gulls.push_back({ 100, 22, 1, g_now });
     step(300); dump("04_casual");
+    for (int k = 0; k < 6; k++) SpawnTrash();
+    for (auto& t : g_trash) t.age = DriftMs() - 5000 - (rand() % 20000);
+    g_stormUntil = g_now + 15000; g_goldenUntil = 0;
+    step(4000); dump("04b_storm_drift");
+    g_stormUntil = 0;
     S.money = 620; g_ov = OV_SETTINGS; dump("05_settings");
     g_ov = OV_QUESTS; S.qProg[0] = 1; dump("06_quests");
     g_ov = OV_BOOK; dump("07_book");

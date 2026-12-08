@@ -11,12 +11,12 @@ NDK="${ANDROID_NDK_HOME:-${ANDROID_NDK_LATEST_HOME:-}}"
 [ -d "$SDK" ] || { echo "找不到 Android SDK"; exit 1; }
 [ -d "$NDK" ] || { echo "找不到 Android NDK"; exit 1; }
 BT="$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)"
-PLAT="$(ls -d "$SDK"/platforms/android-* | sort -V | tail -1)"
+PLAT="$(ls -d "$SDK"/platforms/android-* | grep -E 'android-[0-9]+$' | sort -V | tail -1)"
 TC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
 GLUE="$NDK/sources/android/native_app_glue"
 API=26
 VERSION_CODE="${VERSION_CODE:-1}"
-VERSION_NAME="${VERSION_NAME:-2.1}"
+VERSION_NAME="${VERSION_NAME:-2.2}"
 OUT="$ROOT/build/android"
 rm -rf "$OUT"; mkdir -p "$OUT/apk/lib"
 echo "SDK=$SDK"; echo "NDK=$NDK"; echo "build-tools=$BT"; echo "platform=$PLAT"

@@ -40,6 +40,8 @@ static const int BASE_CAP = 50, UPGRADE_COST = 50, UPGRADE_ADD = 6;
 static const int BAG_CX = 236, BAG_BOTTOM = 140;
 static const int BIN_X0 = 202, BIN_X1 = 218, BIN_BOTTOM = 140;
 static const int CASUAL_MAX_X = 198;
+static const int SEA_Y = 63;          // 垃圾漂到這裡就流進海
+static const u32 DRIFT_BASE_MS = 40000;
 static const u32 LOAD_MS = 2600;
 static const u32 TA_MS = 60000;
 
@@ -413,7 +415,7 @@ static void DrawCloud(Canvas& c, float cx, float cy, float s) {
 }
 
 // ================================================================ 遊戲狀態
-struct Trash { int type, x, y; bool lying, flip; };
+struct Trash { int type, x, y; bool lying, flip; int y0 = 0; u32 age = 0; };   // y0 = 生成位置，age = 已漂流毫秒
 struct Crab { float x, y; int dir; u32 born; bool flee; };
 struct Gull { float x, y; int dir; u32 born; };
 struct Floater { float x, y; std::wstring s; u32 col; u32 t0; int font; };
@@ -432,16 +434,18 @@ struct SaveData {
     int found[NT] = { 0 };
     int qDay = 0, qType[3] = { 0, 1, 2 }, qProg[3] = { 0, 0, 0 }; unsigned qDone = 0;
     int theme = 0; unsigned themesOwned = 1;
+    int upNet = 0, lost = 0, bestNoLoss = 0; bool musicOff = false, themeAuto = false;
 } S;
 
 enum Scene { SC_LOADING, SC_TITLE, SC_PLAY, SC_RESULT };
 enum GMode { GM_CASUAL, GM_TA, GM_SURV };
 enum Overlay { OV_NONE, OV_SHOP, OV_STATS, OV_HELP, OV_PAUSE, OV_QUESTS, OV_BOOK, OV_SETTINGS };
 enum DragM { DR_NONE, DR_BAGPRESS, DR_BAG_DESK, DR_BAG_GAME };
+static u32 DriftMs() { return DRIFT_BASE_MS + 10000u * (u32)S.upNet; }
 enum {
     B_SHOP = 1, B_FULL, B_MENU, B_HOME, B_PAUSE, B_M_CASUAL, B_M_TA, B_M_SURV, B_STATS, B_HELP, B_CLOSE,
-    B_BUY0, B_BUY1, B_BUY2, B_BUY3, B_BUY4, B_RESUME, B_QUITRUN, B_AGAIN, B_TITLE,
-    B_QUESTS, B_BOOK, B_SND, B_AUTOC, B_TH0, B_TH1, B_TH2, B_MORE, B_EXIT, B_GETBAG, B_FSROW
+    B_BUY0, B_BUY1, B_BUY2, B_BUY3, B_BUY4, B_BUY5, B_RESUME, B_QUITRUN, B_AGAIN, B_TITLE,
+    B_QUESTS, B_BOOK, B_SND, B_MUSIC, B_THAUTO, B_AUTOC, B_TH0, B_TH1, B_TH2, B_MORE, B_EXIT, B_GETBAG, B_FSROW
 };
 
 static Scene g_scene = SC_LOADING;
@@ -466,6 +470,8 @@ static bool g_dirty = false;
 static u32 g_runT = 0, g_runSpawnAcc = 0, g_nextCrabT = 0, g_nextGullT = 0;
 static int g_score = 0, g_runPicked = 0, g_runReward = 0; static bool g_paused = false, g_newBest = false, g_lost = false;
 static int g_bagTop = 110;
+static u32 g_noLossMs = 0, g_stormUntil = 0, g_lastThemeCheck = 0, g_lastLossToast = 0; static int g_noLossSec = 0;
+static volatile int g_musicTrack = 0;   // 給音訊執行緒讀
 
 static void Toast(const std::wstring& s, u32 ms = 2300) { g_toast = s; g_toastUntil = Now() + ms; }
 static void Float(float x, float y, const std::wstring& s, u32 col, int font = F_SMALL) { g_floats.push_back({ x, y, s, col, Now(), font }); }
@@ -495,9 +501,11 @@ static bool SpawnTrash(bool shore = false) {
     int w = SprW(TD[t.type].spr, t.lying), h = SprH(TD[t.type].spr, t.lying);
     int maxX = (g_mode == GM_CASUAL || g_scene != SC_PLAY) ? CASUAL_MAX_X : LW - 4;
     t.x = 3 + rand() % std::max(1, maxX - w - 3);
-    int ymin = 68, ymax = LH - 4 - h;
-    if (shore) ymax = std::min(ymax, 84);
-    t.y = ymin + rand() % std::max(1, ymax - ymin + 1);
+    int ymin = 96, ymax = LH - 4 - h;
+    if (g_scene == SC_PLAY && g_mode == GM_SURV) ymin = 68;
+    t.y0 = ymin + rand() % std::max(1, ymax - ymin + 1);
+    t.age = shore ? (u32)(DriftMs() * (0.35f + (rand() % 30) / 100.f)) : 0;
+    t.y = t.y0 - (int)((t.y0 - SEA_Y) * (float)t.age / DriftMs());
     InsertTrash(t);
     g_dirty = true;
     return true;
@@ -513,12 +521,12 @@ static std::string Serialize() {
     kv("picked", S.picked); kv("discards", S.discards); kv("earned", S.earned); kv("msgBottles", S.msgBottles);
     kv("bestCombo", S.bestCombo); kv("gulls", S.gulls); kv("bestTA", S.bestTA); kv("bestSurvSec", S.bestSurvSec);
     kv("bestSurvItems", S.bestSurvItems); kv("ach", S.ach); kv("lastDaily", S.lastDaily); kv("streak", S.streak);
-    kv("size", S.sizeLevel); kv("zmode", S.zmode); kv("x", S.winx); kv("y", S.winy); kv("autoCasual", S.autoCasual); kv("mute", S.mute); kv("last", S.last); kv("qDay", S.qDay); kv("qDone", S.qDone); kv("theme", S.theme); kv("themesOwned", S.themesOwned);
+    kv("size", S.sizeLevel); kv("zmode", S.zmode); kv("x", S.winx); kv("y", S.winy); kv("autoCasual", S.autoCasual); kv("mute", S.mute); kv("last", S.last); kv("qDay", S.qDay); kv("qDone", S.qDone); kv("theme", S.theme); kv("themesOwned", S.themesOwned); kv("upNet", S.upNet); kv("lost", S.lost); kv("bestNoLoss", S.bestNoLoss); kv("musicOff", S.musicOff); kv("themeAuto", S.themeAuto);
     for (int i = 0; i < 3; i++) { snprintf(b, sizeof(b), "q%d=%d,%d\n", i, S.qType[i], S.qProg[i]); s += b; }
     s += "found="; for (int i = 0; i < NT; i++) { snprintf(b, sizeof(b), "%d,", S.found[i]); s += b; } s += "\n";
     s += "trash=";
     const std::vector<Trash>& L = (g_scene == SC_PLAY && g_mode != GM_CASUAL) || g_scene == SC_RESULT ? g_casualBackup : g_trash;
-    for (auto& t : L) { snprintf(b, sizeof(b), "%d,%d,%d,%d,%d;", t.type, t.x, t.y, t.lying ? 1 : 0, t.flip ? 1 : 0); s += b; }
+    for (auto& t : L) { snprintf(b, sizeof(b), "%d,%d,%d,%d,%d,%d,%u;", t.type, t.x, t.y, t.lying ? 1 : 0, t.flip ? 1 : 0, t.y0, t.age); s += b; }
     s += "\n";
     return s;
 }
@@ -537,11 +545,16 @@ static bool Deserialize(const std::string& data) {
         if (k == "trash") {
             const char* p = v;
             while (*p) {
-                int t, x, y, l, f, used = 0;
-                if (sscanf(p, "%d,%d,%d,%d,%d;%n", &t, &x, &y, &l, &f, &used) == 5 && used > 0) {
-                    if (t >= 0 && t < NT && (int)g_trash.size() < BEACH_MAX) InsertTrash({ t, x, y, l != 0, f != 0 });
-                    p += used;
-                } else break;
+                int t, x, y, l, f, y0 = 0, used = 0; unsigned age = 0;
+                const char* semi = strchr(p, ';'); if (!semi) break;
+                int nf = sscanf(p, "%d,%d,%d,%d,%d,%d,%u", &t, &x, &y, &l, &f, &y0, &age);
+                used = (int)(semi - p) + 1;
+                if (nf >= 5 && t >= 0 && t < NT && (int)g_trash.size() < BEACH_MAX) {
+                    Trash tr{ t, x, y, l != 0, f != 0 };
+                    if (nf >= 7) { tr.y0 = y0; tr.age = age; } else { tr.y0 = std::max(y, 96); tr.age = 0; tr.y = tr.y0; }
+                    InsertTrash(tr);
+                }
+                p += used;
             }
             continue;
         }
@@ -552,14 +565,14 @@ static bool Deserialize(const std::string& data) {
         LD("picked", picked); LD("discards", discards); LD("earned", earned); LD("msgBottles", msgBottles);
         LD("bestCombo", bestCombo); LD("gulls", gulls); LD("bestTA", bestTA); LD("bestSurvSec", bestSurvSec);
         LD("bestSurvItems", bestSurvItems); LD("ach", ach); LD("lastDaily", lastDaily); LD("streak", streak);
-        LD("size", sizeLevel); LD("zmode", zmode); LD("x", winx); LD("y", winy); LD("autoCasual", autoCasual); LD("mute", mute); LD("last", last); LD("qDay", qDay); LD("qDone", qDone); LD("theme", theme); LD("themesOwned", themesOwned);
+        LD("size", sizeLevel); LD("zmode", zmode); LD("x", winx); LD("y", winy); LD("autoCasual", autoCasual); LD("mute", mute); LD("last", last); LD("qDay", qDay); LD("qDone", qDone); LD("theme", theme); LD("themesOwned", themesOwned); LD("upNet", upNet); LD("lost", lost); LD("bestNoLoss", bestNoLoss); LD("musicOff", musicOff); LD("themeAuto", themeAuto);
 #undef LD
     }
     S.capacity = std::max(BASE_CAP, S.capacity); S.level = std::max(1, S.level);
     S.sizeLevel = std::min(3, std::max(0, S.sizeLevel)); S.zmode = std::min(2, std::max(0, S.zmode));
     S.bagCount = std::min(std::max(0, S.bagCount), S.capacity);
     S.themesOwned |= 1; S.theme = std::min(2, std::max(0, S.theme)); if (!(S.themesOwned & (1u << S.theme))) S.theme = 0;
-    for (int i = 0; i < 3; i++) S.qType[i] = std::min(7, std::max(0, S.qType[i]));
+    for (int i = 0; i < 3; i++) S.qType[i] = std::min(8, std::max(0, S.qType[i]));
     return true;
 }
 
@@ -579,12 +592,13 @@ static const Ach ACH[] = {
     { L"尋寶家", L"找到 5 個漂流瓶", 100 },
     { L"海鷗之友", L"收到 10 次海鷗禮物", 80 },
     { L"圖鑑大師", L"12 種垃圾全部撿過", 200 },
+    { L"滴水不漏", L"休閒模式連續 3 分鐘沒垃圾流進海", 150 },
 };
 static const int NACH = sizeof(ACH) / sizeof(ACH[0]);
 static int BookCount() { int n = 0; for (int i = 0; i < NT; i++) n += S.found[i] > 0; return n; }
 static void CheckAch() {
     bool cond[NACH] = { S.picked >= 1, S.picked >= 100, S.picked >= 1000, S.discards >= 1, S.discards >= 20,
-        S.earned >= 500, S.earned >= 5000, S.bestCombo >= 20, S.bestTA >= 80, S.bestSurvSec >= 90, S.msgBottles >= 5, S.gulls >= 10, BookCount() == NT };
+        S.earned >= 500, S.earned >= 5000, S.bestCombo >= 20, S.bestTA >= 80, S.bestSurvSec >= 90, S.msgBottles >= 5, S.gulls >= 10, BookCount() == NT, S.bestNoLoss >= 180 };
     for (int i = 0; i < NACH; i++) if (cond[i] && !(S.ach & (1u << i))) {
         S.ach |= 1u << i;
         S.money += ACH[i].reward; S.earned += ACH[i].reward;
@@ -616,12 +630,13 @@ static void DailyBonus() {
 }
 
 // ================================================================ 每日任務
-enum { Q_PICK, Q_BAG, Q_COMBO, Q_TA, Q_SURV, Q_GULL, Q_RARE, Q_EARN, NQ };
+enum { Q_PICK, Q_BAG, Q_COMBO, Q_TA, Q_SURV, Q_GULL, Q_RARE, Q_EARN, Q_SAVE, NQ };
 struct QDef { const wchar_t* fmt; int target, reward; bool best; };
 static const QDef QD[NQ] = {
     { L"撿 %d 個垃圾", 60, 50, false }, { L"丟掉 %d 袋垃圾", 2, 60, false }, { L"連擊達到 %d", 12, 50, true },
     { L"限時挑戰拿到 %d 分", 40, 70, true }, { L"生存模式撐過 %d 秒", 45, 70, true }, { L"點到 %d 隻海鷗", 1, 40, false },
     { L"撿到 %d 個稀有垃圾", 1, 60, false }, { L"賺到 $%d", 150, 50, false },
+    { L"連續 %d 秒沒垃圾流進海", 90, 60, true },
 };
 static std::wstring QText(int q) { return WF(QD[q].fmt, QD[q].target); }
 static void EnsureQuests() {
@@ -651,8 +666,9 @@ static std::wstring BagKey() { return P_IsMobile() ? std::wstring(L"點右下角
 
 // ================================================================ 商店
 struct ShopItem { const wchar_t* name; int maxLv; };
-static const ShopItem SHOP[5] = { { L"大垃圾袋", 999 }, { L"自動夾子", 5 }, { L"價值提升", 10 }, { L"幸運星", 5 }, { L"大掃把", 4 } };
-static int ShopLv(int i) { int v[5] = { (S.capacity - BASE_CAP) / UPGRADE_ADD, S.upAuto, S.upValue, S.upLuck, S.upSweep }; return v[i]; }
+static const int NSHOP = 6;
+static const ShopItem SHOP[NSHOP] = { { L"大垃圾袋", 999 }, { L"自動夾子", 5 }, { L"價值提升", 10 }, { L"幸運星", 5 }, { L"大掃把", 4 }, { L"攔截網", 4 } };
+static int ShopLv(int i) { int v[NSHOP] = { (S.capacity - BASE_CAP) / UPGRADE_ADD, S.upAuto, S.upValue, S.upLuck, S.upSweep, S.upNet }; return v[i]; }
 static int ShopPrice(int i) {
     int lv = ShopLv(i);
     switch (i) {
@@ -660,7 +676,8 @@ static int ShopPrice(int i) {
     case 1: return 150 << lv;
     case 2: return 100 + 100 * lv;
     case 3: return 120 + 120 * lv;
-    default: return 200 + 200 * lv;
+    case 4: return 200 + 200 * lv;
+    default: return 150 + 150 * lv;
     }
 }
 static std::wstring ShopDesc(int i) {
@@ -669,7 +686,8 @@ static std::wstring ShopDesc(int i) {
     case 1: return S.upAuto ? WF(L"每 %d 秒自動撿一個（要有袋子）", std::max(4, 14 - 2 * S.upAuto)) : WF(L"每 12 秒自動幫你撿一個（要有袋子）");
     case 2: return WF(L"丟袋收入 +10%%（目前 +%d%%）", S.upValue * 10);
     case 3: return WF(L"稀有垃圾更常出現、螃蟹變少");
-    default: return WF(L"點一下多撿周圍 %d 個", S.upSweep + 1);
+    case 4: return WF(L"點一下多撿周圍 %d 個", S.upSweep + 1);
+    default: return WF(L"垃圾漂流時間 +10 秒（目前 %d 秒）", (int)(DriftMs() / 1000));
     }
 }
 static u32 AutoInterval() { return (u32)std::max(4, 14 - 2 * S.upAuto) * 1000; }
@@ -684,6 +702,7 @@ static void Buy(int i) {
     case 2: S.upValue++; break;
     case 3: S.upLuck++; break;
     case 4: S.upSweep++; break;
+    case 5: { u32 o = DriftMs(); S.upNet++; u32 n = DriftMs(); for (auto& t : g_trash) t.age = (u32)((double)t.age * n / o); break; }
     }
     Toast(WF(L"購買成功：") + SHOP[i].name);
     P_Beep(1);
@@ -848,6 +867,8 @@ static void OnButton(int id) {
     case B_QUESTS: EnsureQuests(); g_ov = OV_QUESTS; break;
     case B_BOOK: g_ov = OV_BOOK; break;
     case B_SND: S.mute = !S.mute; g_dirty = true; P_Beep(3); break;
+    case B_MUSIC: S.musicOff = !S.musicOff; g_dirty = true; break;
+    case B_THAUTO: S.themeAuto = !S.themeAuto; g_dirty = true; g_lastThemeCheck = 0; break;
     case B_AUTOC: S.autoCasual = !S.autoCasual; g_dirty = true; break;
     case B_TH0: case B_TH1: case B_TH2: {
         int t = id - B_TH0;
@@ -870,7 +891,7 @@ static void OnButton(int id) {
     case B_M_SURV: StartRun(GM_SURV); break;
     case B_AGAIN: StartRun(g_mode); break;
     case B_TITLE: LeaveRunToTitle(); break;
-    default: if (id >= B_BUY0 && id <= B_BUY4) Buy(id - B_BUY0); break;
+    default: if (id >= B_BUY0 && id <= B_BUY5) Buy(id - B_BUY0); break;
     }
 }
 
@@ -958,15 +979,44 @@ static void Game_Key(int key) {   // 27 = Esc, 'P' = pause
     if (key == 'P' && g_scene == SC_PLAY && g_mode != GM_CASUAL) g_ov = g_ov == OV_PAUSE ? OV_NONE : OV_PAUSE;
 }
 
+// ================================================================ 漂流 / 主題
+static void LoseToSea(const Trash& t) {
+    int w = SprW(TD[t.type].spr, t.lying);
+    float cx = t.x + w / 2.f;
+    if (g_mode == GM_CASUAL) {
+        int p = std::min(S.money, 1); S.money -= p;
+        Float(cx, SEA_Y + 2, p ? L"-$1" : L"流走了", 0xff6060, F_SMALL);
+    } else { g_score = std::max(0, g_score - 1); Float(cx, SEA_Y + 2, L"-1", 0xff6060, F_SMALL); }
+    for (int k = 0; k < 8; k++) g_parts.push_back({ cx, (float)SEA_Y + 3, (float)(rand() % 30 - 15), (float)(-15 - rand() % 25), (k & 1) ? 0xffffffu : 0x7fd6eau, Now(), 500 });
+    S.lost++; g_noLossMs = 0; g_noLossSec = 0; g_dirty = true;
+    P_Beep(4);
+    if (Now() - g_lastLossToast > 6000) { g_lastLossToast = Now(); Toast(L"垃圾流進海裡了！每個扣 $1，快撿！", 2500); }
+}
+static void DriftTrash(u32 dt) {
+    u32 life = DriftMs(), add = dt * (Now() < g_stormUntil ? 2u : 1u);
+    for (size_t i = 0; i < g_trash.size();) {
+        Trash& t = g_trash[i];
+        t.age += add;
+        if (t.age >= life) { Trash cp = t; g_trash.erase(g_trash.begin() + i); LoseToSea(cp); continue; }
+        t.y = t.y0 - (int)((t.y0 - SEA_Y) * (float)t.age / life);
+        i++;
+    }
+    std::stable_sort(g_trash.begin(), g_trash.end(), [](const Trash& a, const Trash& b) { return TrashKey(a) < TrashKey(b); });
+}
+static void AutoTheme() {
+    if (!S.themeAuto || g_customBg) return;
+    time_t now = time(nullptr); struct tm* lt = localtime(&now);
+    int h = lt->tm_hour, d = (h >= 19 || h < 5) ? 2 : (h >= 17 ? 1 : 0);
+    while (d > 0 && !(S.themesOwned & (1u << d))) d--;
+    if (d != S.theme) { S.theme = d; GenBeach(d); g_dirty = true; }
+}
+
 // ================================================================ 更新
 static void Game_Init() {
     InitSprites();
     Deserialize(P_LoadFile());
     if (!g_customBg) GenBeach(std::min(2, std::max(0, S.theme)));
-    if (S.last > 0) {
-        long long el = (long long)time(nullptr) - S.last;
-        for (long long i = 0; i < el / 3 && (int)g_trash.size() < BEACH_MAX; i++) SpawnTrash();
-    } else for (int i = 0; i < 12; i++) SpawnTrash();
+    if (S.last <= 0) for (int i = 0; i < 8; i++) SpawnTrash(true);   // 關掉遊戲時沙灘會暫停，不會偷扣錢
     g_t0 = g_loadT0 = g_lastFrame = Now();
     g_nextAuto = Now() + AutoInterval();
     g_scene = SC_LOADING;
@@ -977,23 +1027,34 @@ static void Game_Update() {
     float fdt = std::min<u32>(dt, 100) / 1000.f;
     if (g_scene == SC_LOADING) { if (now - g_loadT0 >= LOAD_MS) FinishLoading(); return; }
 
-    bool inRun = (g_scene == SC_PLAY && g_mode != GM_CASUAL) || g_scene == SC_RESULT;
-    if (!inRun) {
-        g_casualAcc += dt;
-        while (g_casualAcc >= CASUAL_SPAWN_MS) { g_casualAcc -= CASUAL_SPAWN_MS; SpawnTrash(); }
-    }
+    if (now - g_lastThemeCheck > 30000 || g_lastThemeCheck == 0) { g_lastThemeCheck = now; AutoTheme(); }
+    g_musicTrack = (g_scene == SC_PLAY || g_scene == SC_RESULT) && g_mode != GM_CASUAL ? 1 : (g_themeIdx == 2 ? 2 : 0);
     bool frozen = false;
-    if (g_scene == SC_PLAY && g_mode == GM_CASUAL) {
+    bool casualSim = g_scene == SC_PLAY && g_mode == GM_CASUAL && g_ov == OV_NONE && g_visible;
+    if (casualSim) {
+        u32 d = std::min<u32>(dt, 1000);
+        g_casualAcc += d;
+        while (g_casualAcc >= CASUAL_SPAWN_MS) { g_casualAcc -= CASUAL_SPAWN_MS; SpawnTrash(); }
+        DriftTrash(d);
+        g_noLossMs += d;
+        if ((int)(g_noLossMs / 1000) != g_noLossSec) {
+            g_noLossSec = g_noLossMs / 1000;
+            if (g_noLossSec > S.bestNoLoss) { S.bestNoLoss = g_noLossSec; if (g_noLossSec == 180) CheckAch(); }
+            QuestEvent(Q_SAVE, g_noLossSec);
+        }
+    }
+    if (g_scene == SC_PLAY && g_mode == GM_CASUAL && g_ov == OV_NONE) {
         // 隨機事件
         if (now >= g_nextEvent) {
             int r = rand() % 100, crabW = std::max(10, 30 - S.upLuck * 4);
-            if (r < 40) g_gulls.push_back({ (rand() & 1) ? -12.f : (float)LW, 14.f + rand() % 16, 0, now });
-            else if (r < 40 + crabW) g_crabs.push_back({ 20.f + rand() % 150, 90.f + rand() % 40, (rand() & 1) ? 1 : -1, now, false });
-            else if (r < 85) {
+            if (r < 33) g_gulls.push_back({ (rand() & 1) ? -12.f : (float)LW, 14.f + rand() % 16, 0, now });
+            else if (r < 33 + crabW) g_crabs.push_back({ 20.f + rand() % 150, 90.f + rand() % 40, (rand() & 1) ? 1 : -1, now, false });
+            else if (r < 72) {
                 g_tideUntil = now + 1800; int n = 0;
                 for (int k = 0; k < 6; k++) n += SpawnTrash(true) ? 1 : 0;
                 Toast(n ? WF(L"漲潮了！海浪沖上 %d 個垃圾", n) : WF(L"漲潮了！沙灘已經滿滿都是垃圾…"));
-            } else { g_goldenUntil = now + 20000; Toast(L"黃金時刻！20 秒內垃圾價值 x2", 3000); P_Beep(1); }
+            } else if (r < 90) { g_goldenUntil = now + 20000; Toast(L"黃金時刻！20 秒內垃圾價值 x2", 3000); P_Beep(1); }
+            else { g_stormUntil = now + 20000; Toast(L"暴風雨來了！垃圾漂得兩倍快", 3000); P_Beep(2); }
             for (auto& g : g_gulls) if (g.dir == 0) g.dir = g.x < 0 ? 1 : -1;
             g_nextEvent = now + 35000 + rand() % 55000;
         }
@@ -1016,6 +1077,7 @@ static void Game_Update() {
             while (g_runSpawnAcc >= iv) { g_runSpawnAcc -= iv; if (g_mode == GM_SURV && (int)g_trash.size() >= BEACH_MAX) break; SpawnTrash(); }
             if (g_runT >= g_nextCrabT) { g_crabs.push_back({ 20.f + rand() % 200, 90.f + rand() % 40, (rand() & 1) ? 1 : -1, now, false }); g_nextCrabT = g_runT + 7000 + rand() % 6000; }
             if (g_runT >= g_nextGullT) { bool l = rand() & 1; g_gulls.push_back({ l ? -12.f : (float)LW, 14.f + rand() % 16, l ? 1 : -1, now }); g_nextGullT = g_runT + 9000 + rand() % 7000; }
+            if (g_mode == GM_TA) DriftTrash(std::min<u32>(dt, 200));
             if (g_mode == GM_TA && g_runT >= TA_MS) EndRun(false);
             else if (g_mode == GM_SURV && (int)g_trash.size() >= BEACH_MAX) EndRun(true);
         }
@@ -1081,7 +1143,8 @@ static void DrawTrashLayer(Canvas& c, int frame) {
         const Spr& s = TD[t.type].spr;
         int w = SprW(s, t.lying), h = SprH(s, t.lying);
         for (int x = 1; x <= w; x++) Blend(c, t.x + x, t.y + h, 0x6b4a1e, 0.35f);
-        DrawSpr(c, s, t.x, t.y, t.lying, t.flip, 1, 0xffd23a, golden ? 0.3f : 0);
+        bool warn = g_scene == SC_PLAY && g_mode != GM_SURV && t.age + 8000 > DriftMs() && ((Now() / 220) & 1);
+        DrawSpr(c, s, t.x, t.y, t.lying, t.flip, 1, warn ? 0xff2020 : 0xffd23a, warn ? 0.5f : (golden ? 0.3f : 0));
         if ((TD[t.type].rare || golden) && ((frame / 4 + i * 3) % 9) == 0) {
             int sx = t.x + (i * 7) % std::max(1, w), sy = t.y + (i * 5) % std::max(1, h);
             PSet(c, sx, sy - 1, 0xffffff); PSet(c, sx - 1, sy, 0xffffff); PSet(c, sx + 1, sy, 0xffffff); PSet(c, sx, sy + 1, 0xffffff);
@@ -1188,7 +1251,7 @@ static void RenderLoading(Canvas& c, u32 now) {
     int si = std::min(4, (int)(p * 5));
     std::wstring dots(1 + (now / 300) % 3, L'.');
     Txt(0, 115, LW, 125, WF(L"%d%%  ", (int)(p * 100)) + steps[si] + (si < 4 ? dots : L""), 0xffffff, F_SMALL);
-    const wchar_t* tips[] = { L"小提示：螃蟹不是垃圾，不要抓牠！", L"小提示：海鷗飛過時點牠，會送你錢", L"小提示：袋子不用裝滿也能丟，但滿袋多 20%", P_IsMobile() ? L"小提示：每天都有 3 個每日任務" : L"小提示：F11 全螢幕，Ctrl+滾輪 縮放" };
+    const wchar_t* tips[] = { L"小提示：垃圾 40 秒沒撿會流進海裡扣錢！", L"小提示：海鷗飛過時點牠，會送你錢", L"小提示：袋子不用裝滿也能丟，但滿袋多 20%", P_IsMobile() ? L"小提示：每天都有 3 個每日任務" : L"小提示：F11 全螢幕，Ctrl+滾輪 縮放" };
     Txt(0, 130, LW, 141, tips[(now / 1300) % 4], 0xcfe8ff, F_SMALL);
 }
 
@@ -1222,7 +1285,7 @@ static void RenderTitle(Canvas& c, float t, int frame) {
     Txt(0, 15, LW, 36, L"海灘撿瓶子", 0xffe25a, F_HUGE);
     Txt(0, 34, LW, 44, L"把沙灘撿乾淨，順便賺點零用錢！", 0xffffff, F_SMALL);
     int cw = 74, gap = 7, x = (LW - cw * 3 - gap * 2) / 2, y0 = 47, y1 = 120;
-    ModeCard(c, x, y0, x + cw, y1, B_M_CASUAL, L"休閒模式", L"慢慢撿、裝袋換錢", L"可以掛在桌面", WF(L"沙灘上 %d 個", (int)g_trash.size()), 0x2e9e4f, 0);
+    ModeCard(c, x, y0, x + cw, y1, B_M_CASUAL, L"休閒模式", L"裝袋換錢", L"別讓垃圾漂回海", WF(L"沙灘上 %d 個", (int)g_trash.size()), 0x2e9e4f, 0);
     x += cw + gap;
     ModeCard(c, x, y0, x + cw, y1, B_M_TA, L"限時挑戰", L"60 秒狂撿", L"連擊越高分越多", WF(L"最高 %d 分", S.bestTA), 0xe08a1e, 1);
     x += cw + gap;
@@ -1239,7 +1302,13 @@ static void RenderTitle(Canvas& c, float t, int frame) {
 static void RenderPlay(Canvas& c, float t, int frame) {
     u32 now = Now();
     DrawWorld(c, t, frame, true);
+    bool storm = now < g_stormUntil && g_mode == GM_CASUAL;
+    if (storm) BlendR(c, 0, 0, LW, LH, 0x1a2438, 0.3f);
     DrawTrashLayer(c, frame);
+    if (storm) for (int i = 0; i < 80; i++) {
+        int x = (i * 37 + frame * 2) % (LW + 30) - 15, y = (i * 53 + frame * 7) % LH;
+        for (int k = 0; k < 4; k++) Blend(c, x - k, y + k * 2, 0xbfd8ff, 0.55f);
+    }
     std::wstring msg; u32 msgCol = 0xffffff;
     if (g_mode == GM_CASUAL) {
         bool fs = P_Fullscreen();
@@ -1276,15 +1345,18 @@ static void RenderPlay(Canvas& c, float t, int frame) {
         int bw = TW(F_SMALL, bc) + 8;
         Panel(c, 2, 16, 2 + bw, 26);
         Txt(2, 16, 2.f + bw, 26, bc, (int)g_trash.size() >= BEACH_MAX ? 0xff8080 : 0xffffff, F_SMALL);
-        if (now < g_goldenUntil) {
-            std::wstring gs = WF(L"黃金時刻 x2　%d 秒", (int)((g_goldenUntil - now) / 1000) + 1);
+        int by = 16;
+        auto banner = [&](const std::wstring& gs, u32 c1, u32 c2) {
             int gw = TW(F_SMALL, gs) + 10, gx = (LW - gw) / 2;
-            FillR(c, gx, 16, gx + gw, 27, ((now / 250) & 1) ? 0xb8860b : 0xd4a017);
-            Frame(c, gx, 16, gx + gw, 27, 0x5a3d00);
-            Txt((float)gx, 16, (float)gx + gw, 27, gs, 0xffffff, F_SMALL);
-        }
+            FillR(c, gx, by, gx + gw, by + 11, ((now / 250) & 1) ? c1 : c2);
+            Frame(c, gx, by, gx + gw, by + 11, 0x0e1620);
+            Txt((float)gx, (float)by, (float)gx + gw, (float)by + 11, gs, 0xffffff, F_SMALL);
+            by += 12;
+        };
+        if (now < g_goldenUntil) banner(WF(L"黃金時刻 x2　%d 秒", (int)((g_goldenUntil - now) / 1000) + 1), 0xb8860b, 0xd4a017);
+        if (now < g_stormUntil) banner(WF(L"暴風雨 漂流 x2　%d 秒", (int)((g_stormUntil - now) / 1000) + 1), 0x34507a, 0x4a6a9a);
         if (g_combo >= 3 && now - g_lastPickT < 1300) {
-            Txt(0, 27, LW, 40, WF(L"%d 連擊！", g_combo), ((now / 120) & 1) ? 0xffe25a : 0xff9a1f, F_BIG);
+            Txt(0, (float)by + 1, LW, (float)by + 14, WF(L"%d 連擊！", g_combo), ((now / 120) & 1) ? 0xffe25a : 0xff9a1f, F_BIG);
         }
         // 袋子資訊
         std::wstring cnt = S.hasBag ? WF(L"%d/%d  $%d", S.bagCount, S.capacity, S.bagValue) : std::wstring(P_IsMobile() ? L"沒有袋子" : L"Alt+T+C 取袋");
@@ -1355,29 +1427,30 @@ static void OverlayFrame(Canvas& c, int x0, int y0, int x1, int y1, const std::w
     UIIconButton(c, x1 - 17, y0 + 4, x1 - 5, y0 + 16, 3, B_CLOSE, 0xb03a3a);
 }
 static void RenderShop(Canvas& c) {
-    int x0 = 14, x1 = LW - 14, y0 = 8, y1 = LH - 6;
+    int x0 = 14, x1 = LW - 14, y0 = 3, y1 = LH - 3;
     OverlayFrame(c, x0, y0, x1, y1, L"商店");
     DrawSpr(c, SP_COIN, x0 + 8, y0 + 7);
     Txt((float)x0 + 18, (float)y0 + 3, (float)x0 + 80, (float)y0 + 17, WF(L"$ %d", S.money), 0xffe25a, F_HUD, 1);
-    int y = y0 + 21;
-    for (int i = 0; i < 5; i++) {
-        int rh = 21;
+    int y = y0 + 20;
+    for (int i = 0; i < NSHOP; i++) {
+        int rh = 19;
         FillR(c, x0 + 5, y, x1 - 5, y + rh - 2, (i & 1) ? 0x232d4d : 0x283458);
         Frame(c, x0 + 5, y, x1 - 5, y + rh - 2, 0x0b0f1c);
         // 小圖示
-        int ix = x0 + 9, iy = y + 2;
-        if (i == 0) DrawBag(c, ix + 7, iy + 16, 0.6f, false, false, 0);
+        int ix = x0 + 9, iy = y + 1;
+        if (i == 0) DrawBag(c, ix + 7, iy + 16, 0.15f, false, false, 0);
         else if (i == 1) { FillR(c, ix + 6, iy + 1, ix + 8, iy + 13, 0x9aa4ad); FillR(c, ix + 3, iy + 12, ix + 11, iy + 14, 0x9aa4ad); PSet(c, ix + 3, iy + 15, 0x9aa4ad); PSet(c, ix + 10, iy + 15, 0x9aa4ad); }
         else if (i == 2) DrawSpr(c, SP_COIN, ix + 3, iy + 4);
         else if (i == 3) DrawSpr(c, SP_STAR, ix + 4, iy + 5, false, false, 1);
-        else { for (int k = 0; k < 11; k++) PSet(c, ix + 2 + k, iy + 2 + k, 0x8b5a2b); FillR(c, ix + 9, iy + 11, ix + 15, iy + 16, 0xf2c230); }
+        else if (i == 4) { for (int k = 0; k < 11; k++) PSet(c, ix + 2 + k, iy + 2 + k, 0x8b5a2b); FillR(c, ix + 9, iy + 11, ix + 15, iy + 16, 0xf2c230); }
+        else { for (int a = 0; a < 15; a++) for (int b = 0; b < 15; b++) if (((a % 4 == 0) || (b % 4 == 0))) PSet(c, ix + a, iy + 1 + b, 0x2e8b7a); FillR(c, ix + 12, iy + 1, ix + 15, iy + 4, 0xff7a1a); }
         int lv = ShopLv(i);
         std::wstring nm = std::wstring(SHOP[i].name) + (SHOP[i].maxLv < 999 ? WF(L"  Lv.%d/%d", lv, SHOP[i].maxLv) : WF(L"  已買 %d 次", lv));
         Txt((float)x0 + 27, (float)y + 1, (float)x1 - 60, (float)y + 10, nm, 0xffffff, F_SMALL, 1);
         Txt((float)x0 + 27, (float)y + 9, (float)x1 - 60, (float)y + 18, ShopDesc(i), 0xb8c8e8, F_SMALL, 1);
         bool maxed = lv >= SHOP[i].maxLv;
         int p = ShopPrice(i);
-        UIButton(c, x1 - 55, y + 3, x1 - 9, y + 16, maxed ? std::wstring(L"已滿級") : WF(L"$%d", p), B_BUY0 + i, 0x2e9e4f, !maxed && S.money >= p);
+        UIButton(c, x1 - 55, y + 2, x1 - 9, y + 15, maxed ? std::wstring(L"已滿級") : WF(L"$%d", p), B_BUY0 + i, 0x2e9e4f, !maxed && S.money >= p);
         y += rh;
     }
 }
@@ -1388,9 +1461,9 @@ static void RenderStats(Canvas& c) {
         WF(L"等級 Lv.%d（%d/%d）", S.level, S.xp, XpNeed(S.level)), WF(L"累計撿垃圾：%d", S.picked), WF(L"丟掉袋數：%d", S.discards),
         WF(L"累計收入：$%d", S.earned), WF(L"漂流瓶：%d", S.msgBottles), WF(L"最高連擊：%d", S.bestCombo),
         WF(L"海鷗禮物：%d", S.gulls), WF(L"限時最高：%d 分", S.bestTA), WF(L"生存最久：%d 秒", S.bestSurvSec),
-        WF(L"連續登入：%d 天", S.streak) };
-    int y = y0 + 20;
-    for (auto& s : st) { Txt((float)x0 + 8, (float)y, (float)x0 + 100, (float)y + 10, s, 0xffffff, F_SMALL, 1); y += 10; }
+        WF(L"連續登入：%d 天", S.streak), WF(L"流進海裡：%d 個", S.lost), WF(L"最久零流失：%d 秒", S.bestNoLoss) };
+    int y = y0 + 19;
+    for (auto& s : st) { Txt((float)x0 + 8, (float)y, (float)x0 + 100, (float)y + 9, s, 0xffffff, F_SMALL, 1); y += 9; }
     int ax = x0 + 104;
     FillR(c, ax - 3, y0 + 20, ax - 2, y1 - 6, 0x3a4a72);
     y = y0 + 17;
@@ -1406,25 +1479,25 @@ static void RenderHelp(Canvas& c) {
     int x0 = 10, x1 = LW - 10, y0 = 6, y1 = LH - 6;
     OverlayFrame(c, x0, y0, x1, y1, L"玩法說明");
     const wchar_t* LM[] = {
-        L"・休閒模式：每 3 秒沖上一個垃圾，沙灘最多 50 個",
+        L"・每 3 秒沖上一個垃圾，會慢慢漂向海；40 秒沒撿就流進海扣 $1",
         L"・點右下角「拿袋子」（永遠只有一個），點垃圾裝進袋子",
         L"・把袋子拖到綠色回收桶丟掉換錢，不用裝滿也能丟",
         L"・裝滿再丟多 20%；連擊、漂流瓶、黃金時刻都有獎勵",
         L"・海鷗飛過點牠有禮物；螃蟹不是垃圾，點到會扣錢",
         L"・每日任務：每天 3 個，完成自動領錢",
         L"・圖鑑：收集 12 種垃圾；設定裡可以換沙灘主題",
-        L"・商店：擴充袋子、自動夾子、價值提升、幸運星、大掃把",
+        L"・商店：擴充袋子、自動夾子、價值、幸運星、大掃把、攔截網",
         L"・返回鍵：關閉視窗／暫停；在首頁按返回鍵離開",
         L"・電腦版（exe）和手機版功能一樣",
     };
     const wchar_t* L_[] = {
-        L"・休閒模式：每 3 秒沖上一個垃圾，沙灘最多 50 個",
+        L"・每 3 秒沖上一個垃圾，會慢慢漂向海；40 秒沒撿就流進海扣 $1",
         L"・Alt+T+C 拿垃圾袋（永遠只有一個），點垃圾裝進袋子",
         L"・袋子拖到桌面「資源回收筒」丟掉換錢，不用裝滿也能丟",
         L"・全螢幕時改用遊戲裡的綠色回收桶；裝滿再丟多 20%",
-        L"・連擊、漂流瓶、黃金時刻、海鷗都有額外獎勵",
+        L"・連擊、漂流瓶、黃金時刻、海鷗有獎勵；暴風雨時漂得更快",
         L"・螃蟹不是垃圾！點到會扣錢",
-        L"・商店：擴充袋子、自動夾子、價值提升、幸運星、大掃把",
+        L"・商店：擴充袋子、自動夾子、價值、幸運星、大掃把、攔截網",
         L"・Alt+S+P 隱身　Alt+S+T 恢復",
         L"・F11 全螢幕　Ctrl+滾輪 縮放　Esc 返回／暫停",
         L"・每日任務、圖鑑、沙灘主題（設定裡），右鍵開選單",
@@ -1489,9 +1562,21 @@ static void RenderSettings(Canvas& c) {
         UIButton(c, bl, y + 2, x1 - 10, y + 14, val, id, col);
         y += 18;
     };
-    row(L"音效", S.mute ? L"關" : L"開", B_SND, S.mute ? 0x6f7b88 : 0x2e9e4f);
-    row(L"啟動時直接進入休閒模式", S.autoCasual ? L"開" : L"關", B_AUTOC, S.autoCasual ? 0x2e9e4f : 0x6f7b88);
-    if (!P_IsMobile()) row(L"全螢幕（F11）", P_Fullscreen() ? L"開" : L"關", B_FSROW, P_Fullscreen() ? 0x2e9e4f : 0x6f7b88);
+    (void)row;
+    int col = 0, hw = (x1 - x0 - 15) / 2;
+    auto tog = [&](const std::wstring& label, bool on, int id) {
+        int cx0 = x0 + 6 + col * (hw + 3), cx1 = cx0 + hw;
+        FillR(c, cx0, y, cx1, y + 16, 0x283458); Frame(c, cx0, y, cx1, y + 16, 0x0b0f1c);
+        Txt((float)cx0 + 5, (float)y, (float)cx1 - 28, (float)y + 16, label, 0xffffff, F_SMALL, 1);
+        UIButton(c, cx1 - 26, y + 2, cx1 - 3, y + 14, on ? L"開" : L"關", id, on ? 0x2e9e4f : 0x6f7b88);
+        if (++col == 2) { col = 0; y += 18; }
+    };
+    tog(L"音效", !S.mute, B_SND);
+    tog(L"背景音樂", !S.musicOff, B_MUSIC);
+    tog(L"直接進休閒模式", S.autoCasual, B_AUTOC);
+    tog(L"主題跟著時間", S.themeAuto, B_THAUTO);
+    if (!P_IsMobile()) tog(L"全螢幕 F11", P_Fullscreen(), B_FSROW);
+    if (col) { col = 0; y += 18; }
     // 主題
     FillR(c, x0 + 6, y, x1 - 6, y + 34, 0x283458); Frame(c, x0 + 6, y, x1 - 6, y + 34, 0x0b0f1c);
     Txt((float)x0 + 11, (float)y, (float)x1 - 10, (float)y + 13, WF(L"沙灘主題（目前：") + THEMES[S.theme].name + L"）", 0xffffff, F_SMALL, 1);
