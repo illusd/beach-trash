@@ -1,0 +1,6 @@
+build/
+preview
+shots/
+*.ppm
+*.keystore
+*.jks

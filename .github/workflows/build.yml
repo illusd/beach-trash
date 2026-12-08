@@ -1,0 +1,95 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  core-check:
+    name: Core check (Linux preview)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run preview renderer
+        run: |
+          g++ -std=c++17 -O2 -Wall -Wno-unused-function -Wno-sign-compare tools/preview.cpp -o preview
+          mkdir -p shots/mobile shots/desktop
+          ./preview shots/mobile mobile
+          ./preview shots/desktop
+          sudo apt-get install -y imagemagick >/dev/null
+          for f in shots/*/*.ppm; do convert "$f" "${f%.ppm}.png" && rm "$f"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: shots
+
+  windows:
+    name: Windows EXE
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install MinGW-w64
+        run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64-posix
+      - name: Build
+        run: ./build_windows.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BeachTrash-windows
+          path: build/BeachTrash.exe
+
+  android:
+    name: Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Regenerate font subset
+        run: |
+          sudo apt-get update && sudo apt-get install -y fonts-noto-cjk
+          pip install fonttools
+          python3 tools/make_font.py /usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc
+      - name: Signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            echo "KEYSTORE=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
+          else
+            echo "::warning::沒有設定 KEYSTORE_BASE64，這次用臨時金鑰簽章（更新時要先解除安裝）"
+          fi
+      - name: Build
+        env:
+          KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.KEY_PASSWORD }}
+          VERSION_CODE: ${{ github.run_number }}
+        run: ./build_android.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BeachTrash-android
+          path: build/BeachTrash.apk
+
+  release:
+    name: Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/BeachTrash-windows/BeachTrash.exe
+            dist/BeachTrash-android/BeachTrash.apk
