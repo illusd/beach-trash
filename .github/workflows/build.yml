@@ -112,16 +112,27 @@ jobs:
 
   release:
     name: Release
-    if: startsWith(github.ref, 'refs/tags/v')
+    # 推 v* 標籤，或 main 上的 commit 訊息含 [release] 時發布（版本號讀 VERSION 檔）
+    if: startsWith(github.ref, 'refs/tags/v') || (github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[release]'))
     needs: [windows, android, web]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
+      - uses: actions/checkout@v5
+      - id: ver
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then echo "tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"; else echo "tag=v$(cat VERSION)" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/download-artifact@v4
         with:
           path: dist
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: 海灘撿瓶子 ${{ steps.ver.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          make_latest: true
+          body: |
+            下載：Windows 用 BeachTrash.exe，Android 用 BeachTrash.apk。官網與線上試玩：https://beachtrash.huhm.cc
           files: |
             dist/BeachTrash-windows/BeachTrash.exe
             dist/BeachTrash-android/BeachTrash.apk
