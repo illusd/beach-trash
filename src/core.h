@@ -220,11 +220,14 @@ static const char* S_CRAB_B[] = { "R.R.....R.R", ".RR.....RR.", "..RkRRRkR..", "
 static const char* S_GULL_A[] = { "g........g.", ".g......g..", "..gWWWWg...", "...WWWWWWo.", "....gg....." };
 static const char* S_GULL_B[] = { "...........", "...........", "..WWWWWWWo.", ".g.WWWWg...", "g.......g.." };
 static const char* S_STAR[] = { "..Y..", ".YYY.", "YYWYY", ".YYY.", "Y...Y" };
+static const char* S_TURTLE_A[] = { "..hhh..", "..hhh..", "f.SSS.f", ".SsSsS.", ".SSsSS.", ".SsSsS.", "f.SSS.f", "...t..." };
+static const char* S_TURTLE_B[] = { "..hhh..", "..hhh..", ".fSSSf.", ".SsSsS.", ".SSsSS.", ".SsSsS.", ".fSSSf.", "...t..." };
+static const char* S_CHEST[] = { ".oooooooo.", "oBBBBBBBBo", "oBbBBBBbBo", "oooooYoooo", "oBBBBYBBBo", "oBbBBBBbBo", "oBBBBBBBBo", "oooooooooo" };
 
 struct TrashDef { Spr spr; int value, weight, xp; bool rot; const wchar_t* name; bool rare; };
 static const int NT = 12;
 static TrashDef TD[NT];
-static Spr SP_COIN, SP_CRAB[2], SP_GULL[2], SP_STAR;
+static Spr SP_COIN, SP_CRAB[2], SP_GULL[2], SP_STAR, SP_TURTLE[2], SP_CHEST;
 enum { T_MSG = 11, T_TIRE = 10 };
 
 static void InitSprites() {
@@ -253,10 +256,23 @@ static void InitSprites() {
     SPRI(SP_GULL[0], S_GULL_A, {'g',0x6f7c8a},{'W',0xffffff},{'o',0xffa726});
     SPRI(SP_GULL[1], S_GULL_B, {'g',0x6f7c8a},{'W',0xffffff},{'o',0xffa726});
     SPRI(SP_STAR, S_STAR, {'Y',0xffd23a},{'W',0xffffff});
+    SPRI(SP_TURTLE[0], S_TURTLE_A, {'h',0x8fd48a},{'f',0x8fd48a},{'t',0x8fd48a},{'S',0x3f8f4a},{'s',0x26602f});
+    SPRI(SP_TURTLE[1], S_TURTLE_B, {'h',0x8fd48a},{'f',0x8fd48a},{'t',0x8fd48a},{'S',0x3f8f4a},{'s',0x26602f});
+    SPRI(SP_CHEST, S_CHEST, {'o',0x4a2a10},{'B',0xa0612b},{'b',0xc98a4a},{'Y',0xffd23a});
 }
 
 // ================================================================ 垃圾袋 / 回收桶
+struct BagSkin { const wchar_t* name; int price; u32 outline, body, shade, hi, rim; };
+static const BagSkin SKINS[5] = {
+    { L"黑色", 0,     0x0b0d10, 0x262b33, 0x1a1e24, 0x46505c, 0x59636f },
+    { L"海洋藍", 80,  0x0b1a33, 0x2a5fb0, 0x1f4688, 0x5c8fe0, 0x7aa6ee },
+    { L"森林綠", 80,  0x0b2410, 0x2f8a3e, 0x23682f, 0x5cc46c, 0x7ad38a },
+    { L"櫻花粉", 120, 0x3a0f22, 0xe07aa8, 0xb8577f, 0xffb3d1, 0xffc7dd },
+    { L"黃金", 300,   0x3a2800, 0xd4a017, 0xa87c0a, 0xffe066, 0xfff0a0 },
+};
+static int g_bagSkin = 0;
 static void DrawBag(Canvas& c, int cx, int bottom, float fill, bool tied, bool glow, int wob, int* outTop = nullptr) {
+    const BagSkin& K = SKINS[g_bagSkin];
     const int GW = 40, GH = 40;
     static unsigned char m[GH][GW];
     memset(m, 0, sizeof(m));
@@ -286,14 +302,14 @@ static void DrawBag(Canvas& c, int cx, int bottom, float fill, bool tied, bool g
         }
         bool edge = !in(gx - 1, gy) || !in(gx + 1, gy) || !in(gx, gy - 1) || !in(gx, gy + 1);
         u32 col;
-        if (m[gy][gx] == 2) col = edge ? 0x0b0d10 : 0x59636f;
-        else if (edge) col = 0x0b0d10;
+        if (m[gy][gx] == 2) col = edge ? K.outline : K.rim;
+        else if (edge) col = K.outline;
         else {
             float rx = (gx + 0.5f - xc) / a, ry = (gy + 0.5f - yc) / b;
-            col = 0x262b33;
-            if (rx > 0.35f) col = 0x1a1e24;
-            if (rx < -0.25f && rx > -0.62f && ry < 0.3f && ry > -0.75f && ((gx + gy) % 3 != 0)) col = 0x46505c;
-            if (gy % 5 == 0 && fabsf(rx) < 0.5f && ((gx + gy / 5) % 4 == 0)) col = 0x1a1e24;
+            col = K.body;
+            if (rx > 0.35f) col = K.shade;
+            if (rx < -0.25f && rx > -0.62f && ry < 0.3f && ry > -0.75f && ((gx + gy) % 3 != 0)) col = K.hi;
+            if (gy % 5 == 0 && fabsf(rx) < 0.5f && ((gx + gy / 5) % 4 == 0)) col = K.shade;
         }
         PSet(c, ox + gx, oy + gy, col);
     }
@@ -463,17 +479,20 @@ struct SaveData {
     int theme = 0; unsigned themesOwned = 1;
     int upNet = 0, lost = 0, bestNoLoss = 0; bool musicOff = false, themeAuto = false;
     std::string syncCode; unsigned devId = 0; long long syncSeen = 0;
+    int wheelDay = 0, turtles = 0, chests = 0, bestSort = 0, fevers = 0, nickA = -1, nickB = -1, bagSkin = 0; unsigned skinsOwned = 1;
 } S;
 
 enum Scene { SC_LOADING, SC_TITLE, SC_PLAY, SC_RESULT };
-enum GMode { GM_CASUAL, GM_TA, GM_SURV };
-enum Overlay { OV_NONE, OV_SHOP, OV_STATS, OV_HELP, OV_PAUSE, OV_QUESTS, OV_BOOK, OV_SETTINGS, OV_SYNC, OV_DEMOEND };
+enum GMode { GM_CASUAL, GM_TA, GM_SURV, GM_SORT };
+enum Overlay { OV_NONE, OV_SHOP, OV_STATS, OV_HELP, OV_PAUSE, OV_QUESTS, OV_BOOK, OV_SETTINGS, OV_SYNC, OV_DEMOEND, OV_WHEEL, OV_RANK };
 enum DragM { DR_NONE, DR_BAGPRESS, DR_BAG_DESK, DR_BAG_GAME };
 static u32 DriftMs() { return DRIFT_BASE_MS + 20000u * (u32)S.upNet; }
 enum {
     B_SHOP = 1, B_FULL, B_MENU, B_HOME, B_PAUSE, B_M_CASUAL, B_M_TA, B_M_SURV, B_STATS, B_HELP, B_CLOSE,
     B_BUY0, B_BUY1, B_BUY2, B_BUY3, B_BUY4, B_BUY5, B_RESUME, B_QUITRUN, B_AGAIN, B_TITLE,
     B_QUESTS, B_BOOK, B_SND, B_MUSIC, B_THAUTO, B_AUTOC, B_TH0, B_TH1, B_TH2, B_MORE, B_EXIT, B_GETBAG, B_FSROW, B_CLOSEAPP, B_MINI, B_SYNC, B_SYNC_NEW, B_SYNC_ENTER, B_SYNC_NOW, B_SYNC_OFF, B_SYNC_OK, B_SYNC_BACK,
+    B_M_SORT, B_WHEEL, B_SPIN, B_RANK, B_RB0, B_RB1, B_RB2, B_NICK, B_TAB0, B_TAB1, B_STAB0, B_STAB1,
+    B_SKIN0, B_SKIN1, B_SKIN2, B_SKIN3, B_SKIN4,
     B_DL, B_KEY0, B_KEY1, B_KEY2, B_KEY3, B_KEY4, B_KEY5, B_KEY6, B_KEY7, B_KEY8, B_KEY9, B_KEYDEL
 };
 
@@ -504,6 +523,21 @@ static volatile int g_musicTrack = 0;   // 給音訊執行緒讀
 static const u32 DEMO_MS = 10 * 60 * 1000;   // 試玩版每次可以玩 10 分鐘
 static u32 g_demoPlayMs = 0;
 static bool DemoOver() { return P_IsDemo() && g_demoPlayMs >= DEMO_MS; }
+// 狂熱時間 / 海龜 / 寶藏 / 轉盤 / 分類 / 排行榜
+static u32 g_feverUntil = 0;
+struct Turtle { bool on = false; float x = 0, y = 0, stuckMs = 0; };
+static Turtle g_turtle;
+struct Treasure { bool on = false; int x = 0, y = 0, hits = 0; u32 until = 0; };
+static Treasure g_treasure;
+static bool g_wheelSpinning = false; static u32 g_wheelT0 = 0; static float g_wheelFrom = 0, g_wheelTo = 0, g_wheelAngle = 0; static int g_wheelPrize = -1;
+static int g_shopTab = 0, g_statTab = 0, g_rankBoard = 0;
+static bool g_holding = false, g_holdSel = false; static Trash g_held; static float g_heldX = 0, g_heldY = 0;
+static int g_sortRight = 0, g_sortWrong = 0;
+static const int CAT[12] = { 0, 1, 1, 0, 2, 0, 0, 3, 3, 3, 3, 1 };   // 0 塑膠 1 玻璃 2 金屬 3 一般
+static const wchar_t* CAT_NAME[4] = { L"塑膠", L"玻璃", L"金屬", L"一般" };
+static const u32 CAT_COL[4] = { 0x3a7bd5, 0x2e9e4f, 0x7d8a96, 0xe08a1e };
+static int SortBinAt(float x, float y) { if (y < 110 || y >= 142) return -1; for (int i = 0; i < 4; i++) { int bx = 14 + i * 58; if (x >= bx && x < bx + 50) return i; } return -1; }
+static float FeverMult() { return Now() < g_feverUntil ? 2.f : 1.f; }
 
 static void Toast(const std::wstring& s, u32 ms = 2300) { g_toast = s; g_toastUntil = Now() + ms; }
 static void DemoLocked(const wchar_t* what) { Toast(std::wstring(what) + L"是完整版功能，到官網下載就能玩", 3000); P_Beep(2); }
@@ -536,6 +570,7 @@ static bool SpawnTrash(bool shore = false) {
     t.x = 3 + rand() % std::max(1, maxX - w - 3);
     int ymin = 96, ymax = LH - 4 - h;
     if (g_scene == SC_PLAY && g_mode == GM_SURV) ymin = 68;
+    if (g_scene == SC_PLAY && g_mode == GM_SORT) { ymin = 68; ymax = 104 - h; }
     t.y0 = ymin + rand() % std::max(1, ymax - ymin + 1);
     t.age = shore ? (u32)(DriftMs() * (0.35f + (rand() % 30) / 100.f)) : 0;
     t.y = t.y0 - (int)((t.y0 - SEA_Y) * (float)t.age / DriftMs());
@@ -555,6 +590,8 @@ static std::string Serialize() {
     kv("bestCombo", S.bestCombo); kv("gulls", S.gulls); kv("bestTA", S.bestTA); kv("bestSurvSec", S.bestSurvSec);
     kv("bestSurvItems", S.bestSurvItems); kv("ach", S.ach); kv("lastDaily", S.lastDaily); kv("streak", S.streak);
     kv("size", S.sizeLevel); kv("zmode", S.zmode); kv("x", S.winx); kv("y", S.winy); kv("autoCasual", S.autoCasual); kv("mute", S.mute); kv("last", S.last); kv("qDay", S.qDay); kv("qDone", S.qDone); kv("theme", S.theme); kv("themesOwned", S.themesOwned); kv("upNet", S.upNet); kv("lost", S.lost); kv("bestNoLoss", S.bestNoLoss); kv("musicOff", S.musicOff); kv("themeAuto", S.themeAuto); kv("devId", S.devId); kv("syncSeen", S.syncSeen);
+    kv("wheelDay", S.wheelDay); kv("turtles", S.turtles); kv("chests", S.chests); kv("bestSort", S.bestSort); kv("fevers", S.fevers);
+    kv("nickA", S.nickA); kv("nickB", S.nickB); kv("bagSkin", S.bagSkin); kv("skinsOwned", S.skinsOwned);
     s += "sync=" + S.syncCode + "\n";
     for (int i = 0; i < 3; i++) { snprintf(b, sizeof(b), "q%d=%d,%d\n", i, S.qType[i], S.qProg[i]); s += b; }
     s += "found="; for (int i = 0; i < NT; i++) { snprintf(b, sizeof(b), "%d,", S.found[i]); s += b; } s += "\n";
@@ -602,13 +639,16 @@ static bool Deserialize(const std::string& data) {
         LD("bestCombo", bestCombo); LD("gulls", gulls); LD("bestTA", bestTA); LD("bestSurvSec", bestSurvSec);
         LD("bestSurvItems", bestSurvItems); LD("ach", ach); LD("lastDaily", lastDaily); LD("streak", streak);
         LD("size", sizeLevel); LD("zmode", zmode); LD("x", winx); LD("y", winy); LD("autoCasual", autoCasual); LD("mute", mute); LD("last", last); LD("qDay", qDay); LD("qDone", qDone); LD("theme", theme); LD("themesOwned", themesOwned); LD("upNet", upNet); LD("lost", lost); LD("bestNoLoss", bestNoLoss); LD("musicOff", musicOff); LD("themeAuto", themeAuto); LD("devId", devId); LD("syncSeen", syncSeen);
+        LD("wheelDay", wheelDay); LD("turtles", turtles); LD("chests", chests); LD("bestSort", bestSort); LD("fevers", fevers);
+        LD("nickA", nickA); LD("nickB", nickB); LD("bagSkin", bagSkin); LD("skinsOwned", skinsOwned);
 #undef LD
     }
     S.capacity = std::max(BASE_CAP, S.capacity); S.level = std::max(1, S.level);
     S.sizeLevel = std::min(3, std::max(0, S.sizeLevel)); S.zmode = std::min(2, std::max(0, S.zmode));
     S.bagCount = std::min(std::max(0, S.bagCount), S.capacity);
     S.themesOwned |= 1; S.theme = std::min(2, std::max(0, S.theme)); if (!(S.themesOwned & (1u << S.theme))) S.theme = 0;
-    for (int i = 0; i < 3; i++) S.qType[i] = std::min(8, std::max(0, S.qType[i]));
+    for (int i = 0; i < 3; i++) S.qType[i] = std::min(10, std::max(0, S.qType[i]));
+    S.skinsOwned |= 1; S.bagSkin = std::min(4, std::max(0, S.bagSkin)); if (!(S.skinsOwned & (1u << S.bagSkin))) S.bagSkin = 0; g_bagSkin = S.bagSkin;
     return true;
 }
 
@@ -629,12 +669,17 @@ static const Ach ACH[] = {
     { L"海鷗之友", L"收到 10 次海鷗禮物", 80 },
     { L"圖鑑大師", L"12 種垃圾全部撿過", 200 },
     { L"滴水不漏", L"休閒模式連續 3 分鐘沒垃圾流進海", 150 },
+    { L"海龜守護者", L"救 5 隻小海龜", 100 },
+    { L"尋寶高手", L"挖到 5 個寶箱", 100 },
+    { L"分類達人", L"分類挑戰 40 分", 100 },
+    { L"狂熱！", L"觸發 10 次狂熱時間", 80 },
 };
 static const int NACH = sizeof(ACH) / sizeof(ACH[0]);
 static int BookCount() { int n = 0; for (int i = 0; i < NT; i++) n += S.found[i] > 0; return n; }
 static void CheckAch() {
     bool cond[NACH] = { S.picked >= 1, S.picked >= 100, S.picked >= 1000, S.discards >= 1, S.discards >= 20,
-        S.earned >= 500, S.earned >= 5000, S.bestCombo >= 20, S.bestTA >= 80, S.bestSurvSec >= 90, S.msgBottles >= 5, S.gulls >= 10, BookCount() == NT, S.bestNoLoss >= 180 };
+        S.earned >= 500, S.earned >= 5000, S.bestCombo >= 20, S.bestTA >= 80, S.bestSurvSec >= 90, S.msgBottles >= 5, S.gulls >= 10, BookCount() == NT, S.bestNoLoss >= 180,
+        S.turtles >= 5, S.chests >= 5, S.bestSort >= 40, S.fevers >= 10 };
     for (int i = 0; i < NACH; i++) if (cond[i] && !(S.ach & (1u << i))) {
         S.ach |= 1u << i;
         S.money += ACH[i].reward; S.earned += ACH[i].reward;
@@ -672,13 +717,14 @@ static void DailyBonus() {
 }
 
 // ================================================================ 每日任務
-enum { Q_PICK, Q_BAG, Q_COMBO, Q_TA, Q_SURV, Q_GULL, Q_RARE, Q_EARN, Q_SAVE, NQ };
+enum { Q_PICK, Q_BAG, Q_COMBO, Q_TA, Q_SURV, Q_GULL, Q_RARE, Q_EARN, Q_SAVE, Q_SORT, Q_TURTLE, NQ };
 struct QDef { const wchar_t* fmt; int target, reward; bool best; };
 static const QDef QD[NQ] = {
     { L"撿 %d 個垃圾", 60, 50, false }, { L"丟掉 %d 袋垃圾", 2, 60, false }, { L"連擊達到 %d", 12, 50, true },
     { L"限時挑戰拿到 %d 分", 40, 70, true }, { L"生存模式撐過 %d 秒", 45, 70, true }, { L"點到 %d 隻海鷗", 1, 40, false },
     { L"撿到 %d 個稀有垃圾", 1, 60, false }, { L"賺到 $%d", 150, 50, false },
     { L"連續 %d 秒沒垃圾流進海", 90, 60, true },
+    { L"分類挑戰拿到 %d 分", 30, 70, true }, { L"救 %d 隻小海龜", 1, 60, false },
 };
 static std::wstring QText(int q) { return WF(QD[q].fmt, QD[q].target); }
 static void EnsureQuests() {
@@ -707,7 +753,7 @@ static void QuestEvent(int type, int amount) {
 static std::wstring BagKey() { return P_IsMobile() ? std::wstring(L"點右下角「拿袋子」") : std::wstring(L"按 Alt+T+C"); }
 
 // ================================================================ 雲端同步（同步碼 12 位數字）
-enum { REQ_PULL = 1, REQ_PUSH, REQ_CREATE, REQ_LINK, REQ_FLUSH };
+enum { REQ_PULL = 1, REQ_PUSH, REQ_CREATE, REQ_LINK, REQ_FLUSH, REQ_RANKGET = 20, REQ_RANKPUT };
 static bool g_syncBusy = false, g_syncDirty = false, g_applying = false;
 static u32 g_nextSync = 0, g_syncOkAt = 0;
 static std::wstring g_syncStatus = L"";
@@ -751,7 +797,64 @@ static bool ParseRemote(const std::string& body, long long* upd, unsigned* dev, 
     *upd = atoll(body.c_str()); *dev = (unsigned)strtoul(body.c_str() + a + 1, nullptr, 10); *data = body.substr(b + 1);
     return true;
 }
+static const wchar_t* NICK_A[8] = { L"勇敢的", L"快樂的", L"閃亮的", L"認真的", L"酷酷的", L"可愛的", L"厲害的", L"愛海的" };
+static const wchar_t* NICK_B[8] = { L"海龜", L"螃蟹", L"海鷗", L"海豚", L"寄居蟹", L"小魚", L"海星", L"鯨魚" };
+static std::wstring Nick() {
+    if (S.nickA < 0 || S.nickA > 7 || S.nickB < 0 || S.nickB > 7) { S.nickA = (int)(S.devId % 8); S.nickB = (int)((S.devId / 8) % 8); }
+    return std::wstring(NICK_A[S.nickA]) + NICK_B[S.nickB] + WF(L"#%d", (int)(S.devId % 1000));
+}
+static std::string Utf8(const std::wstring& w) {
+    std::string o;
+    for (wchar_t wc : w) { unsigned c = (unsigned)wc;
+        if (c < 0x80) o += (char)c; else if (c < 0x800) { o += (char)(0xC0 | (c >> 6)); o += (char)(0x80 | (c & 63)); }
+        else { o += (char)(0xE0 | (c >> 12)); o += (char)(0x80 | ((c >> 6) & 63)); o += (char)(0x80 | (c & 63)); } }
+    return o;
+}
+static std::wstring FromUtf8(const std::string& s) {
+    std::wstring o; size_t i = 0;
+    while (i < s.size()) { unsigned char c = s[i];
+        if (c < 0x80) { o += (wchar_t)c; i++; }
+        else if ((c >> 5) == 6 && i + 1 < s.size()) { o += (wchar_t)(((c & 31) << 6) | (s[i + 1] & 63)); i += 2; }
+        else if ((c >> 4) == 14 && i + 2 < s.size()) { o += (wchar_t)(((c & 15) << 12) | ((s[i + 1] & 63) << 6) | (s[i + 2] & 63)); i += 3; }
+        else i++; }
+    return o;
+}
+struct RankRow { int rank; std::wstring name; int score; bool me; };
+static std::vector<RankRow> g_rankRows; static std::wstring g_rankStatus; static int g_myRank = 0, g_myRankScore = 0;
+static const char* RANK_KEY[3] = { "ta", "surv", "sort" };
+static void RankFetch() {
+    g_rankRows.clear(); g_rankStatus = L"載入中…"; g_myRank = 0;
+    char p[96]; snprintf(p, sizeof(p), "/api/rank?board=%s&dev=%u", RANK_KEY[g_rankBoard], S.devId);
+    P_Http(REQ_RANKGET, "GET", p, "", false);
+}
+static void RankSubmit(int board, int score) {
+    if (score <= 0) return;
+    char p[64]; snprintf(p, sizeof(p), "/api/rank?board=%s", RANK_KEY[board]);
+    char h[32]; snprintf(h, sizeof(h), "%u\n", S.devId);
+    P_Http(REQ_RANKPUT, "POST", p, std::string(h) + Utf8(Nick()) + "\n" + std::to_string(score), false);
+}
+static void RankDone(int req, int status, const std::string& body) {
+    if (req == REQ_RANKPUT) {
+        if (status == 200) { int r = atoi(body.c_str()); if (r > 0 && r <= 100) Toast(WF(L"上傳成績：排行榜第 %d 名", r), 3000); }
+        return;
+    }
+    if (status != 200) { g_rankStatus = status <= 0 ? L"連不上伺服器" : WF(L"載入失敗（%d）", status); return; }
+    g_rankRows.clear(); g_rankStatus = L"";
+    size_t pos = 0;
+    while (pos < body.size()) {
+        size_t e = body.find('\n', pos); if (e == std::string::npos) e = body.size();
+        std::string line = body.substr(pos, e - pos); pos = e + 1;
+        size_t t1 = line.find('\t'), t2 = t1 == std::string::npos ? t1 : line.find('\t', t1 + 1);
+        if (t1 == std::string::npos || t2 == std::string::npos) continue;
+        if (line.compare(0, 2, "me") == 0) { g_myRank = atoi(line.c_str() + t1 + 1); g_myRankScore = atoi(line.c_str() + t2 + 1); continue; }
+        size_t t3 = line.find('\t', t2 + 1);
+        RankRow r{ atoi(line.c_str()), FromUtf8(line.substr(t1 + 1, t2 - t1 - 1)), atoi(line.c_str() + t2 + 1), t3 != std::string::npos && line[t3 + 1] == '1' };
+        g_rankRows.push_back(r);
+    }
+    if (g_rankRows.empty()) g_rankStatus = L"還沒有人上榜，快去拿第一名！";
+}
 static void Game_HttpDone(int req, int status, const std::string& body) {
+    if (req >= REQ_RANKGET) { RankDone(req, status, body); return; }
     g_syncBusy = false;
     u32 now = Now();
     if (status <= 0) { g_syncStatus = L"連不上伺服器，稍後會再試"; g_nextSync = now + 60000; if (req == REQ_LINK || req == REQ_CREATE) Toast(L"連不上伺服器，請檢查網路"); return; }
@@ -882,7 +985,7 @@ static void GetBag() {
 static void Discard() {
     if (!S.hasBag || S.bagCount == 0) { Toast(L"袋子是空的，先撿點垃圾吧"); return; }
     bool full = S.bagCount >= S.capacity;
-    float mult = (1.f + 0.1f * S.upValue) * (full ? 1.2f : 1.f);
+    float mult = (1.f + 0.1f * S.upValue + (S.bagSkin == 4 ? 0.05f : 0.f)) * (full ? 1.2f : 1.f);
     int reward = std::max(1, (int)lroundf(S.bagValue * mult));
     S.money += reward; S.earned += reward; S.discards++;
     S.hasBag = false; S.bagCount = 0; S.bagValue = 0;
@@ -901,12 +1004,17 @@ static void Collect(const Trash& t, bool byAuto) {
     int w = SprW(d.spr, t.lying), h = SprH(d.spr, t.lying);
     float cx = t.x + w / 2.f, cy = t.y + h / 2.f;
     bool golden = now < g_goldenUntil && g_mode == GM_CASUAL;
-    int val = d.value * (golden ? 2 : 1);
+    bool fever = now < g_feverUntil;
+    int val = d.value * ((golden ? 2 : 1) + (fever ? 1 : 0));
     if (!byAuto) {
         g_combo = (now - g_lastPickT <= 1200) ? g_combo + 1 : 1;
         g_lastPickT = now;
         if (g_combo > S.bestCombo) S.bestCombo = g_combo;
         QuestEvent(Q_COMBO, g_combo);
+        if (g_combo % 15 == 0) {
+            g_feverUntil = now + 8000; S.fevers++;
+            Toast(L"狂熱時間！8 秒內價值 x2", 2500); P_Beep(1);
+        }
     }
     if (g_mode == GM_CASUAL) {
         S.bagCount++; S.bagValue += val;
@@ -975,27 +1083,37 @@ static void StartRun(GMode m) {
     g_trash.clear(); g_crabs.clear(); g_gulls.clear(); g_flies.clear(); g_floats.clear();
     g_runT = 0; g_runSpawnAcc = 0; g_score = 0; g_runPicked = 0; g_combo = 0; g_paused = false;
     g_nextCrabT = 5000; g_nextGullT = 8000;
-    int init = m == GM_TA ? 25 : 10;
+    g_holding = false; g_holdSel = false; g_sortRight = g_sortWrong = 0; g_feverUntil = 0;
+    int init = m == GM_TA ? 25 : (m == GM_SORT ? 8 : 10);
     for (int i = 0; i < init; i++) SpawnTrash();
-    Toast(m == GM_TA ? L"限時 60 秒！盡量撿，連擊有加分" : L"別讓沙灘被淹沒！垃圾到 50 個就輸了", 3000);
+    Toast(m == GM_TA ? L"限時 60 秒！盡量撿，連擊有加分" : m == GM_SORT ? L"把垃圾拖進正確的回收桶（也可以先點垃圾再點桶子）" : L"別讓沙灘被淹沒！垃圾到 50 個就輸了", 3500);
 }
 static void LeaveRunToTitle() {
+    g_holding = false; g_holdSel = false;
     if (g_mode != GM_CASUAL) { g_trash = g_casualBackup; g_crabs.clear(); g_gulls.clear(); }
     g_mode = GM_CASUAL; g_scene = SC_TITLE; g_ov = OV_NONE; g_paused = false;
 }
 static void EndRun(bool lost) {
     g_lost = lost;
     g_newBest = false;
+    g_holding = false; g_holdSel = false;
     if (g_mode == GM_TA) {
         if (g_score > S.bestTA) { S.bestTA = g_score; g_newBest = true; }
         g_runReward = g_score / 3;
         QuestEvent(Q_TA, g_score);
+        RankSubmit(0, g_score);
+    } else if (g_mode == GM_SORT) {
+        if (g_score > S.bestSort) { S.bestSort = g_score; g_newBest = true; }
+        g_runReward = g_score / 3;
+        QuestEvent(Q_SORT, g_score);
+        RankSubmit(2, g_score);
     } else {
         int sec = (int)(g_runT / 1000);
         if (sec > S.bestSurvSec) { S.bestSurvSec = sec; g_newBest = true; }
         if (g_runPicked > S.bestSurvItems) S.bestSurvItems = g_runPicked;
         g_runReward = g_runPicked / 3 + sec / 5;
         QuestEvent(Q_SURV, sec);
+        RankSubmit(1, sec);
     }
     S.money += g_runReward; S.earned += g_runReward;
     QuestEvent(Q_EARN, g_runReward);
@@ -1004,10 +1122,64 @@ static void EndRun(bool lost) {
     CheckAch();
     SaveNow();
 }
+static void SortThrow(int bin) {
+    Trash t = g_held; g_holding = false; g_holdSel = false;
+    u32 now = Now();
+    int bx = 14 + bin * 58 + 25;
+    if (CAT[t.type] == bin) {
+        g_combo = (now - g_lastPickT <= 2000) ? g_combo + 1 : 1; g_lastPickT = now;
+        if (g_combo > S.bestCombo) S.bestCombo = g_combo;
+        if (g_combo % 15 == 0) { g_feverUntil = now + 8000; S.fevers++; Toast(L"狂熱時間！8 秒內分數 x2", 2500); P_Beep(1); }
+        int pts = (int)lroundf((2 + g_combo / 5) * FeverMult());
+        g_score += pts; g_sortRight++; g_runPicked++;
+        Float((float)bx, 106, WF(L"+%d 正確", pts), 0x9fffb0, F_SMALL);
+        Burst((float)bx, 112, 0xffffff, 8); P_Beep(3);
+        S.found[t.type]++; S.picked++; QuestEvent(Q_PICK, 1); AddXp(1);
+    } else {
+        g_score = std::max(0, g_score - 2); g_combo = 0; g_sortWrong++;
+        Float((float)bx, 106, std::wstring(L"錯了！") + TD[t.type].name + L"是" + CAT_NAME[CAT[t.type]], 0xff7070, F_SMALL);
+        P_Beep(2);
+    }
+    g_dirty = true;
+}
+static void PutBackHeld() { if (g_holding) { InsertTrash(g_held); g_holding = false; g_holdSel = false; } }
 static void StartCasual() {
     if (g_mode != GM_CASUAL) { g_trash = g_casualBackup; g_mode = GM_CASUAL; }
     g_scene = SC_PLAY; g_ov = OV_NONE;
     if (!S.hasBag) Toast(BagKey() + L"拿垃圾袋，開始清沙灘！", 4000);
+}
+struct WheelPrize { const wchar_t* label; int money, xp, weight; u32 col; };
+static const WheelPrize WHEEL[8] = {
+    { L"$10", 10, 0, 20, 0x3a7bd5 }, { L"$20", 20, 0, 18, 0x2e9e4f }, { L"$30", 30, 0, 14, 0xe08a1e }, { L"$50", 50, 0, 10, 0x7a5cd6 },
+    { L"$100", 100, 0, 5, 0xd64545 }, { L"$15", 15, 0, 18, 0x1e9aa8 }, { L"經驗+30", 0, 30, 12, 0x45526a }, { L"$200", 200, 0, 3, 0xd4a017 } };
+static bool WheelReady() { return S.wheelDay != DayNum(time(nullptr)); }
+static void WheelSpin() {
+    if (g_wheelSpinning || !WheelReady()) return;
+    int tot = 0; for (auto& w : WHEEL) tot += w.weight;
+    int r = rand() % tot, i = 0;
+    for (; i < 8; i++) { if (r < WHEEL[i].weight) break; r -= WHEEL[i].weight; }
+    g_wheelPrize = i;
+    float target = -(i * 45.f + 22.5f);
+    g_wheelFrom = fmodf(g_wheelAngle, 360.f);
+    float base = g_wheelFrom - 1440.f, d = fmodf(base - target, 360.f); if (d < 0) d += 360.f;
+    g_wheelTo = base - d;   // 至少轉 4 圈，停在獎項上
+    g_wheelSpinning = true; g_wheelT0 = Now();
+    S.wheelDay = DayNum(time(nullptr)); SaveNow();
+    P_Beep(3);
+}
+static void WheelUpdate() {
+    if (!g_wheelSpinning) return;
+    float u = std::min(1.f, (Now() - g_wheelT0) / 3500.f);
+    float e = 1 - (1 - u) * (1 - u) * (1 - u);
+    g_wheelAngle = g_wheelFrom + (g_wheelTo - g_wheelFrom) * e;
+    if (u >= 1.f) {
+        g_wheelSpinning = false;
+        const WheelPrize& p = WHEEL[g_wheelPrize];
+        if (p.money) { S.money += p.money; S.earned += p.money; QuestEvent(Q_EARN, p.money); }
+        if (p.xp) AddXp(p.xp);
+        P_Popup(std::wstring(L"轉盤獎勵：") + p.label + L"！");
+        P_Beep(0); SaveNow(); CheckAch();
+    }
 }
 static void FinishLoading() {
     g_scene = S.autoCasual ? SC_PLAY : SC_TITLE;
@@ -1021,7 +1193,7 @@ static void OnButton(int id) {
     case B_SHOP: g_ov = OV_SHOP; if (g_mode != GM_CASUAL && g_scene == SC_PLAY) g_paused = true; break;
     case B_STATS: g_ov = OV_STATS; break;
     case B_HELP: g_ov = OV_HELP; break;
-    case B_CLOSE: g_ov = OV_NONE; g_paused = false; break;
+    case B_CLOSE: if (g_ov == OV_WHEEL && g_wheelSpinning) break; g_ov = OV_NONE; g_paused = false; break;
     case B_FULL: P_ToggleFullscreen(); break;
     case B_MENU: g_ov = OV_SETTINGS; if (g_mode != GM_CASUAL && g_scene == SC_PLAY) g_paused = true; break;
     case B_QUESTS: EnsureQuests(); g_ov = OV_QUESTS; break;
@@ -1060,7 +1232,30 @@ static void OnButton(int id) {
     case B_M_CASUAL: StartCasual(); if (DemoOver()) g_ov = OV_DEMOEND; break;
     case B_M_TA: StartRun(GM_TA); if (DemoOver()) g_ov = OV_DEMOEND; break;
     case B_M_SURV: if (P_IsDemo()) { DemoLocked(L"生存模式"); break; } StartRun(GM_SURV); break;
-    case B_AGAIN: if (P_IsDemo() && g_mode == GM_SURV) break; StartRun(g_mode); if (DemoOver()) g_ov = OV_DEMOEND; break;
+    case B_M_SORT: StartRun(GM_SORT); if (DemoOver()) g_ov = OV_DEMOEND; break;
+    case B_WHEEL: g_ov = OV_WHEEL; break;
+    case B_SPIN: WheelSpin(); break;
+    case B_RANK: g_ov = OV_RANK; RankFetch(); break;
+    case B_RB0: case B_RB1: case B_RB2: g_rankBoard = id - B_RB0; RankFetch(); break;
+    case B_NICK: {
+        S.nickA = rand() % 8; S.nickB = rand() % 8; SaveNow();
+        if (S.bestTA) RankSubmit(0, S.bestTA);
+        if (S.bestSurvSec) RankSubmit(1, S.bestSurvSec);
+        if (S.bestSort) RankSubmit(2, S.bestSort);
+        Toast(std::wstring(L"新名字：") + Nick()); break;
+    }
+    case B_TAB0: case B_TAB1: g_shopTab = id - B_TAB0; break;
+    case B_STAB0: case B_STAB1: g_statTab = id - B_STAB0; break;
+    case B_SKIN0: case B_SKIN1: case B_SKIN2: case B_SKIN3: case B_SKIN4: {
+        int k = id - B_SKIN0;
+        if (P_IsDemo() && k > 0) { g_ov = OV_NONE; DemoLocked(L"袋子外觀"); break; }
+        if (!(S.skinsOwned & (1u << k))) {
+            if (S.money < SKINS[k].price) { P_Beep(2); break; }
+            S.money -= SKINS[k].price; S.skinsOwned |= 1u << k; P_Beep(0);
+        }
+        S.bagSkin = k; g_bagSkin = k; SaveNow(); break;
+    }
+    case B_AGAIN: if (P_IsDemo() && g_mode == GM_SURV) break; PutBackHeld(); StartRun(g_mode); if (DemoOver()) g_ov = OV_DEMOEND; break;
     case B_DL: P_OpenUrl("/download"); break;
     case B_TITLE: LeaveRunToTitle(); break;
     default:
@@ -1084,6 +1279,31 @@ static int Game_MouseDown(float lx, float ly) {
         if (lx >= BAG_CX - 15 && lx < BAG_CX + 15 && ly >= g_bagTop - 2 && ly < BAG_BOTTOM + 2) { g_drag = DR_BAGPRESS; return 0; }
     }
     if (g_paused) return 0;
+    if (g_mode == GM_SORT) {
+        int bin = SortBinAt(lx, ly);
+        if (g_holdSel) {
+            if (bin >= 0) { SortThrow(bin); return 0; }
+            PutBackHeld();
+        }
+        if (bin >= 0) { Toast(L"先點一個垃圾，再點桶子（或直接拖過去）"); return 0; }
+        int i = HitTrash(lx, ly);
+        if (i >= 0) { g_held = g_trash[i]; g_trash.erase(g_trash.begin() + i); g_holding = true; g_holdSel = false; g_heldX = lx; g_heldY = ly; }
+        return 0;
+    }
+    if (g_mode == GM_CASUAL && g_treasure.on && fabsf(lx - g_treasure.x) < 8 && fabsf(ly - g_treasure.y) < 8) {
+        g_treasure.hits++;
+        for (int k = 0; k < 6; k++) g_parts.push_back({ (float)g_treasure.x, (float)g_treasure.y, (float)(rand() % 40 - 20), (float)(-20 - rand() % 25), 0xc9a465, now, 500 });
+        P_Beep(3);
+        if (g_treasure.hits >= 5) {
+            g_treasure.on = false;
+            int r = 30 + rand() % 71; S.money += r; S.earned += r; S.chests++;
+            QuestEvent(Q_EARN, r);
+            for (int k = 0; k < 14; k++) g_parts.push_back({ (float)g_treasure.x, (float)g_treasure.y - 4, (float)(rand() % 60 - 30), (float)(-30 - rand() % 30), 0xffd23a, now, 900 });
+            Float((float)g_treasure.x, (float)g_treasure.y - 10, WF(L"寶箱 +$%d", r), 0xffe25a, F_HUD);
+            P_Popup(WF(L"挖到寶箱！+$%d", r)); P_Beep(0); CheckAch(); g_dirty = true;
+        } else Float((float)g_treasure.x, (float)g_treasure.y - 8, WF(L"挖！%d/5", g_treasure.hits), 0xffffff, F_SMALL);
+        return 0;
+    }
     for (size_t i = 0; i < g_gulls.size(); i++) {
         Gull& g = g_gulls[i];
         if (lx >= g.x - 2 && lx < g.x + 13 && ly >= g.y - 2 && ly < g.y + 8) {
@@ -1117,10 +1337,18 @@ static void Game_MouseMove(float lx, float ly) {
     }
     if (g_drag == DR_BAG_DESK) P_MoveGhost();
     if (g_drag == DR_BAG_GAME) { g_dragX = lx; g_dragY = ly; }
+    if (g_holding && !g_holdSel) { g_heldX = lx; g_heldY = ly; }
 }
 static bool OverGameBin(float lx, float ly) { return lx >= BIN_X0 - 4 && lx < BIN_X1 + 4 && ly >= BIN_BOTTOM - 26 && ly < BIN_BOTTOM + 3; }
 static void Game_MouseUp(float lx, float ly) {
     if (g_pressBtn >= 0) { int id = g_pressBtn; g_pressBtn = -1; if (HitBtn(lx, ly) == id) OnButton(id); return; }
+    if (g_holding && !g_holdSel) {
+        int bin = SortBinAt(lx, ly);
+        if (bin >= 0) SortThrow(bin);
+        else if (fabsf(lx - g_downX) + fabsf(ly - g_downY) < 4) g_holdSel = true;   // 點一下：選起來，再點桶子
+        else PutBackHeld();
+        return;
+    }
     if (g_drag == DR_BAG_DESK) {
         g_drag = DR_NONE;
         int r = P_EndGhost();
@@ -1136,12 +1364,14 @@ static void Game_MouseUp(float lx, float ly) {
                              : WF(L"袋子 %d/%d，價值 $%d。拖到桌面資源回收筒就能丟", S.bagCount, S.capacity, S.bagValue), 3000);
     }
 }
-static void Game_CancelDrag() { g_drag = DR_NONE; g_pressBtn = -1; }
+static void Game_CancelDrag() { g_drag = DR_NONE; g_pressBtn = -1; if (g_holding && !g_holdSel) PutBackHeld(); }
 static bool Game_WantsHand(float lx, float ly) {
     if (g_drag == DR_BAG_DESK || g_drag == DR_BAG_GAME) return true;
     if (HitBtn(lx, ly) >= 0) return true;
     if (g_scene != SC_PLAY || g_ov != OV_NONE) return false;
     if (g_mode == GM_CASUAL && S.hasBag && lx >= BAG_CX - 15 && lx < BAG_CX + 15 && ly >= g_bagTop - 2 && ly < BAG_BOTTOM + 2) return true;
+    if (g_mode == GM_SORT && (g_holding || SortBinAt(lx, ly) >= 0)) return true;
+    if (g_mode == GM_CASUAL && g_treasure.on && fabsf(lx - g_treasure.x) < 8 && fabsf(ly - g_treasure.y) < 8) return true;
     return HitTrash(lx, ly) >= 0;
 }
 static void Game_Key(int key) {   // 27 = Esc, 'P' = pause, 數字/Backspace/Enter 用在同步碼
@@ -1152,6 +1382,7 @@ static void Game_Key(int key) {   // 27 = Esc, 'P' = pause, 數字/Backspace/Ent
         if (key == 13) { SyncLink(); return; }
     }
     if (key == 27) {
+        if (g_ov == OV_WHEEL && g_wheelSpinning) return;
         if (g_ov != OV_NONE && g_ov != OV_PAUSE) { g_ov = OV_NONE; return; }
         if (g_scene == SC_PLAY && g_mode != GM_CASUAL) { g_ov = g_ov == OV_PAUSE ? OV_NONE : OV_PAUSE; return; }
         if (P_Fullscreen()) { P_ToggleFullscreen(); return; }
@@ -1209,6 +1440,7 @@ static void Game_Update() {
     u32 dt = now - g_lastFrame; g_lastFrame = now;
     float fdt = std::min<u32>(dt, 100) / 1000.f;
     SyncTick();
+    WheelUpdate();
     if (g_scene == SC_LOADING) { if (now - g_loadT0 >= LOAD_MS) FinishLoading(); return; }
 
     if (now - g_lastThemeCheck > 30000 || g_lastThemeCheck == 0) { g_lastThemeCheck = now; AutoTheme(); }
@@ -1234,18 +1466,46 @@ static void Game_Update() {
     if (g_scene == SC_PLAY && g_mode == GM_CASUAL && g_ov == OV_NONE) {
         // 隨機事件
         if (now >= g_nextEvent) {
-            int r = rand() % 100, crabW = std::max(10, 30 - S.upLuck * 4);
-            if (r < 33) g_gulls.push_back({ (rand() & 1) ? -12.f : (float)LW, 14.f + rand() % 16, 0, now });
-            else if (r < 33 + crabW) g_crabs.push_back({ 20.f + rand() % 150, 90.f + rand() % 40, (rand() & 1) ? 1 : -1, now, false });
-            else if (r < 72) {
+            int r = rand() % 100, crabW = std::max(8, 22 - S.upLuck * 3);
+            if (r < 24) g_gulls.push_back({ (rand() & 1) ? -12.f : (float)LW, 14.f + rand() % 16, 0, now });
+            else if (r < 24 + crabW) g_crabs.push_back({ 20.f + rand() % 150, 90.f + rand() % 40, (rand() & 1) ? 1 : -1, now, false });
+            else if (r >= 78 && r < 89 && !g_turtle.on) {
+                g_turtle.on = true; g_turtle.x = 20.f + rand() % (CASUAL_MAX_X - 40); g_turtle.y = LH - 12.f; g_turtle.stuckMs = 0;
+                Toast(L"小海龜要回家了！幫牠把路上的垃圾撿掉", 3500); P_Beep(1);
+            } else if (r >= 89 && !g_treasure.on) {
+                g_treasure.on = true; g_treasure.x = 20 + rand() % (CASUAL_MAX_X - 40); g_treasure.y = 96 + rand() % 34; g_treasure.hits = 0; g_treasure.until = now + 40000;
+                Toast(L"沙灘上出現寶藏記號！點 5 下挖挖看", 3500); P_Beep(1);
+            } else if (r < 60) {
                 g_tideUntil = now + 1800; int n = 0;
                 for (int k = 0; k < 6; k++) n += SpawnTrash(true) ? 1 : 0;
                 Toast(n ? WF(L"漲潮了！海浪沖上 %d 個垃圾", n) : WF(L"漲潮了！沙灘已經滿滿都是垃圾…"));
-            } else if (r < 90) { g_goldenUntil = now + 20000; Toast(L"黃金時刻！20 秒內垃圾價值 x2", 3000); P_Beep(1); }
+            } else if (r < 70) { g_goldenUntil = now + 20000; Toast(L"黃金時刻！20 秒內垃圾價值 x2", 3000); P_Beep(1); }
             else { g_stormUntil = now + 20000; Toast(L"暴風雨來了！垃圾漂得兩倍快", 3000); P_Beep(2); }
             for (auto& g : g_gulls) if (g.dir == 0) g.dir = g.x < 0 ? 1 : -1;
             g_nextEvent = now + 35000 + rand() % 55000;
         }
+        // 小海龜
+        if (g_turtle.on && casualSim) {
+            Turtle& tu = g_turtle;
+            bool stuck = false;
+            for (auto& t : g_trash) {
+                int w = SprW(TD[t.type].spr, t.lying), h = SprH(TD[t.type].spr, t.lying);
+                if (t.x < tu.x + 8 && t.x + w > tu.x - 1 && t.y < tu.y + 2 && t.y + h > tu.y - 5) { stuck = true; break; }
+            }
+            if (stuck) {
+                tu.stuckMs += fdt * 1000;
+                if (tu.stuckMs > 12000) { tu.on = false; Toast(L"小海龜被垃圾擋住，只好躲回沙堆裡了…", 3000); P_Beep(2); }
+            } else {
+                tu.y -= 5.f * fdt;
+                if (tu.y <= SEA_Y + 2) {
+                    tu.on = false; S.turtles++; S.money += 25; S.earned += 25;
+                    QuestEvent(Q_TURTLE, 1); QuestEvent(Q_EARN, 25);
+                    for (int k = 0; k < 10; k++) g_parts.push_back({ tu.x + 3, tu.y, (float)(rand() % 30 - 15), (float)(-15 - rand() % 25), (k & 1) ? 0xffffffu : 0x7fd6eau, now, 600 });
+                    P_Popup(L"小海龜平安回到海裡！+$25"); P_Beep(0); CheckAch(); g_dirty = true;
+                }
+            }
+        }
+        if (g_treasure.on && now > g_treasure.until) { g_treasure.on = false; Toast(L"寶藏記號被海浪蓋掉了"); }
         // 自動夾子
         if (S.upAuto > 0 && now >= g_nextAuto) {
             g_nextAuto = now + AutoInterval();
@@ -1261,12 +1521,13 @@ static void Game_Update() {
         if (!frozen) {
             g_runT += std::min<u32>(dt, 200);
             g_runSpawnAcc += std::min<u32>(dt, 200);
-            u32 iv = g_mode == GM_TA ? 500 : (u32)std::max(320.f, 1600.f - g_runT / 1000.f * 13.f);
-            while (g_runSpawnAcc >= iv) { g_runSpawnAcc -= iv; if (g_mode == GM_SURV && (int)g_trash.size() >= BEACH_MAX) break; SpawnTrash(); }
+            u32 iv = g_mode == GM_TA ? 500 : g_mode == GM_SORT ? 900 : (u32)std::max(320.f, 1600.f - g_runT / 1000.f * 13.f);
+            while (g_runSpawnAcc >= iv) { g_runSpawnAcc -= iv; if (g_mode == GM_SURV && (int)g_trash.size() >= BEACH_MAX) break; if (g_mode == GM_SORT && g_trash.size() >= 14) continue; SpawnTrash(); }
+            if (g_mode == GM_SORT) { g_nextCrabT = g_runT + 99999; g_nextGullT = g_runT + 99999; }
             if (g_runT >= g_nextCrabT) { g_crabs.push_back({ 20.f + rand() % 200, 90.f + rand() % 40, (rand() & 1) ? 1 : -1, now, false }); g_nextCrabT = g_runT + 7000 + rand() % 6000; }
             if (g_runT >= g_nextGullT) { bool l = rand() & 1; g_gulls.push_back({ l ? -12.f : (float)LW, 14.f + rand() % 16, l ? 1 : -1, now }); g_nextGullT = g_runT + 9000 + rand() % 7000; }
             if (g_mode == GM_TA) DriftTrash(std::min<u32>(dt, 200));
-            if (g_mode == GM_TA && g_runT >= TA_MS) EndRun(false);
+            if ((g_mode == GM_TA || g_mode == GM_SORT) && g_runT >= TA_MS) EndRun(false);
             else if (g_mode == GM_SURV && (int)g_trash.size() >= BEACH_MAX) EndRun(true);
         }
     }
@@ -1339,6 +1600,18 @@ static void DrawTrashLayer(Canvas& c, int frame) {
         }
         i++;
     }
+    if (g_treasure.on && g_scene == SC_PLAY && g_mode == GM_CASUAL) {
+        int x = g_treasure.x, y = g_treasure.y, k = std::min(4, g_treasure.hits);
+        for (int d = -k; d <= k; d++) for (int e = 0; e <= k / 2; e++) Blend(c, x + d, y + 3 + e, 0x8a6a3a, 0.5f);
+        u32 xc = ((Now() / 300) & 1) ? 0xd62828 : 0xff5a5a;
+        for (int d = -2; d <= 2; d++) { PSet(c, x + d, y + d, xc); PSet(c, x + d, y - d, xc); PSet(c, x + d + 1, y + d, xc); PSet(c, x + d + 1, y - d, xc); }
+        if (((frame / 5) & 3) == 0) { PSet(c, x + 4, y - 5, 0xffffff); PSet(c, x + 3, y - 4, 0xffffff); PSet(c, x + 5, y - 4, 0xffffff); }
+    }
+    if (g_turtle.on && g_scene == SC_PLAY && g_mode == GM_CASUAL) {
+        int tx = (int)g_turtle.x, ty = (int)g_turtle.y - 4;
+        DrawSpr(c, SP_TURTLE[(frame / 6) & 1], tx, ty);
+        if (g_turtle.stuckMs > 0) { u32 bc = ((Now() / 250) & 1) ? 0xff5a5a : 0xffffff; FillR(c, tx + 8, ty - 6, tx + 9, ty - 2, bc); PSet(c, tx + 8, ty - 1, bc); }
+    }
     for (auto& cr : g_crabs) {
         for (int x = 1; x < 11; x++) Blend(c, (int)cr.x + x, (int)cr.y + 7, 0x6b4a1e, 0.3f);
         DrawSpr(c, SP_CRAB[(frame / (cr.flee ? 2 : 5)) & 1], (int)cr.x, (int)cr.y);
@@ -1403,7 +1676,7 @@ static void Tooltip(Canvas& c) {
     if (i < 0) return;
     const TrashDef& d = TD[g_trash[i].type];
     bool golden = Now() < g_goldenUntil && g_mode == GM_CASUAL;
-    std::wstring s = std::wstring(d.name) + WF(L"  $%d", d.value * (golden ? 2 : 1));
+    std::wstring s = g_mode == GM_SORT ? std::wstring(d.name) : std::wstring(d.name) + WF(L"  $%d", d.value * (golden ? 2 : 1));
     int w = TW(F_SMALL, s) + 8;
     int x = std::min((int)g_mx + 6, LW - w - 2), y = std::max(16, (int)g_my - 14);
     Panel(c, x, y, x + w, y + 11, 0.75f);
@@ -1465,6 +1738,7 @@ static void ModeCard(Canvas& c, int x0, int y0, int x1, int y1, int id, const wc
     FillR(c, x0 + 2, y0 + 2 + d, x1 - 2, y0 + 5 + d, accent);
     int cx = (x0 + x1) / 2;
     if (icon == 0) DrawSpr(c, TD[0].spr, cx - 6, y0 + 8 + d, false, false, 2);
+    else if (icon == 3) { for (int i = 0; i < 3; i++) { u32 bc = CAT_COL[i]; FillR(c, cx - 13 + i * 9, y0 + 14 + d, cx - 6 + i * 9, y0 + 28 + d, bc); FillR(c, cx - 14 + i * 9, y0 + 12 + d, cx - 5 + i * 9, y0 + 14 + d, Mix(bc, 0, 0.3f)); } }
     else if (icon == 1) { // 時鐘
         Disc(c, cx, y0 + 21 + d, 9, 0xffffff); Disc(c, cx, y0 + 21 + d, 7.5f, 0xfff4dc);
         for (int k = 0; k < 6; k++) PSet(c, cx, y0 + 21 + d - k, 0x222222);
@@ -1483,19 +1757,26 @@ static void RenderTitle(Canvas& c, float t, int frame) {
     TopBar(c, true);
     Txt(0, 15, LW, 36, L"海灘撿瓶子", 0xffe25a, F_HUGE);
     Txt(0, 34, LW, 44, P_IsDemo() ? L"網頁試玩版：每次 10 分鐘，完整版請到官網下載" : L"把沙灘撿乾淨，順便賺點零用錢！", P_IsDemo() ? 0xffe25a : 0xffffff, F_SMALL);
-    int cw = 74, gap = 7, x = (LW - cw * 3 - gap * 2) / 2, y0 = 47, y1 = 120;
+    int cw = 58, gap = 4, x = (LW - cw * 4 - gap * 3) / 2, y0 = 47, y1 = 120;
     ModeCard(c, x, y0, x + cw, y1, B_M_CASUAL, L"休閒模式", L"裝袋換錢", L"別讓垃圾漂回海", WF(L"沙灘上 %d 個", (int)g_trash.size()), 0x2e9e4f, 0);
     x += cw + gap;
-    ModeCard(c, x, y0, x + cw, y1, B_M_TA, L"限時挑戰", L"60 秒狂撿", L"連擊越高分越多", WF(L"最高 %d 分", S.bestTA), 0xe08a1e, 1);
+    ModeCard(c, x, y0, x + cw, y1, B_M_TA, L"限時挑戰", L"60 秒狂撿", L"連擊越高越多", WF(L"最高 %d 分", S.bestTA), 0xe08a1e, 1);
+    x += cw + gap;
+    ModeCard(c, x, y0, x + cw, y1, B_M_SORT, L"分類挑戰", L"丟進對的桶子", L"分錯會扣分", WF(L"最高 %d 分", S.bestSort), 0x1e9aa8, 3);
     x += cw + gap;
     ModeCard(c, x, y0, x + cw, y1, B_M_SURV, L"生存模式", L"垃圾越來越快", L"滿 50 個就輸", P_IsDemo() ? std::wstring(L"完整版限定") : WF(L"最久 %d 秒", S.bestSurvSec), P_IsDemo() ? 0x6f7b88 : 0xd64545, 2);
-    int bw = 44, bx = (LW - bw * 5 - 16) / 2;
+    if (WheelReady()) {
+        u32 wc = ((Now() / 400) & 1) ? 0xd4a017 : 0xe08a1e;
+        UIButton(c, 3, 16, 58, 28, L"今日轉盤！", B_WHEEL, wc);
+    }
+    int bw = 38, bx = (LW - bw * 6 - 15) / 2;
     EnsureQuests();
     int qleft = 3 - (int)(((S.qDone >> 0) & 1) + ((S.qDone >> 1) & 1) + ((S.qDone >> 2) & 1));
-    UIButton(c, bx, 125, bx + bw, 139, L"商店", B_SHOP, 0xe08a1e); bx += bw + 4;
-    UIButton(c, bx, 125, bx + bw, 139, qleft ? WF(L"任務 %d", qleft) : std::wstring(L"任務"), B_QUESTS, 0x2e9e4f); bx += bw + 4;
-    UIButton(c, bx, 125, bx + bw, 139, WF(L"圖鑑 %d/%d", BookCount(), NT), B_BOOK, 0x1e9aa8); bx += bw + 4;
-    UIButton(c, bx, 125, bx + bw, 139, L"成就", B_STATS, 0x7a5cd6); bx += bw + 4;
+    UIButton(c, bx, 125, bx + bw, 139, L"商店", B_SHOP, 0xe08a1e); bx += bw + 3;
+    UIButton(c, bx, 125, bx + bw, 139, qleft ? WF(L"任務 %d", qleft) : std::wstring(L"任務"), B_QUESTS, 0x2e9e4f); bx += bw + 3;
+    UIButton(c, bx, 125, bx + bw, 139, WF(L"圖鑑%d", BookCount()), B_BOOK, 0x1e9aa8); bx += bw + 3;
+    UIButton(c, bx, 125, bx + bw, 139, L"成就", B_STATS, 0x7a5cd6); bx += bw + 3;
+    UIButton(c, bx, 125, bx + bw, 139, L"排行", B_RANK, 0xd64545); bx += bw + 3;
     UIButton(c, bx, 125, bx + bw, 139, L"說明", B_HELP, 0x3a7bd5);
 }
 static void RenderPlay(Canvas& c, float t, int frame) {
@@ -1554,6 +1835,8 @@ static void RenderPlay(Canvas& c, float t, int frame) {
         };
         if (now < g_goldenUntil) banner(WF(L"黃金時刻 x2　%d 秒", (int)((g_goldenUntil - now) / 1000) + 1), 0xb8860b, 0xd4a017);
         if (now < g_stormUntil) banner(WF(L"暴風雨 漂流 x2　%d 秒", (int)((g_stormUntil - now) / 1000) + 1), 0x34507a, 0x4a6a9a);
+        if (now < g_feverUntil) banner(WF(L"狂熱時間 x2　%d 秒", (int)((g_feverUntil - now) / 1000) + 1), 0xb03a3a, 0xe0603a);
+        if (g_turtle.on) banner(g_turtle.stuckMs > 0 ? WF(L"小海龜被擋住了！%d 秒", (int)(12 - g_turtle.stuckMs / 1000)) : std::wstring(L"小海龜回家中"), 0x2e7d32, 0x3f9f45);
         if (g_combo >= 3 && now - g_lastPickT < 1300) {
             Txt(0, (float)by + 1, LW, (float)by + 14, WF(L"%d 連擊！", g_combo), ((now / 120) & 1) ? 0xffe25a : 0xff9a1f, F_BIG);
         }
@@ -1570,7 +1853,31 @@ static void RenderPlay(Canvas& c, float t, int frame) {
         else if (full) { msg = fs ? L"裝滿了！把袋子拖進綠色回收桶" : L"裝滿了！把袋子拖到桌面的資源回收筒"; msgCol = ((now / 400) & 1) ? 0xffe25a : 0xffffff; }
         if (!msg.empty()) BottomMsg(c, msg, msgCol, 100);
     } else {
+        if (g_mode == GM_SORT) {
+            int hb = g_holding ? SortBinAt(g_mx, g_my) : -1;
+            for (int i = 0; i < 4; i++) {
+                int bx = 14 + i * 58, w = 50, top = 112;
+                u32 col = CAT_COL[i];
+                if (hb == i) Frame(c, bx - 2, top - 2, bx + w + 2, 143, 0xffe14d);
+                FillR(c, bx, top + 4, bx + w, 142, col);
+                for (int x = bx; x < bx + w; x++) { PSet(c, x, top + 5, Mix(col, 0xffffff, 0.35f)); PSet(c, x, 141, Mix(col, 0, 0.4f)); }
+                FillR(c, bx - 2, top, bx + w + 2, top + 5, Mix(col, 0, 0.25f));
+                Frame(c, bx - 2, top, bx + w + 2, top + 5, 0x0e1620); Frame(c, bx, top + 4, bx + w, 143, 0x0e1620);
+                Txt((float)bx, (float)top + 6, (float)bx + w, (float)top + 20, CAT_NAME[i], 0xffffff, F_HUD);
+                const int ex[4] = { 0, 1, 4, 7 };
+                DrawSpr(c, TD[ex[i]].spr, bx + w / 2 - SprW(TD[ex[i]].spr, true) / 2, top + 21, true);
+            }
+            if (g_holding) {
+                const Spr& sp = TD[g_held.type].spr;
+                int w = SprW(sp, g_held.lying), h = SprH(sp, g_held.lying);
+                if (g_holdSel) {
+                    Frame(c, g_held.x - 2, g_held.y - 2, g_held.x + w + 2, g_held.y + h + 2, ((Now() / 200) & 1) ? 0xffe14d : 0xffffff);
+                    DrawSpr(c, sp, g_held.x, g_held.y, g_held.lying, g_held.flip);
+                } else DrawSpr(c, sp, (int)g_heldX - w / 2, (int)g_heldY - h / 2, g_held.lying, g_held.flip, 1);
+            }
+        }
         DrawFX(c);
+        if (now < g_feverUntil) { u32 fc = ((now / 150) & 1) ? 0xff5a3a : 0xffd23a; Frame(c, 0, 0, LW, LH, fc); Frame(c, 1, 1, LW - 1, LH - 1, fc); }
         Panel(c, 0, 0, LW, 15, 0.55f);
         std::wstring sc = WF(L"分數 %d", g_score);
         Txt(4, 0, 100, 15, sc, 0xffe25a, F_HUD, 1);
@@ -1594,8 +1901,13 @@ static void RenderPlay(Canvas& c, float t, int frame) {
             Frame(c, 59, 16, 197, 23, 0x0e1620);
             Txt(0, 22, LW, 31, WF(L"沙灘垃圾 %d/50", n), 0xffffff, F_SMALL);
         }
-        if (g_combo >= 3 && now - g_lastPickT < 1300) Txt(0, 30, LW, 43, WF(L"%d 連擊！ x%.1f", g_combo, 1.f + g_combo / 10.f), 0xffe25a, F_HUD);
-        if (now < g_toastUntil) BottomMsg(c, g_toast, 0xffffff, LW / 2);
+        if (now < g_feverUntil) Txt(0, 15, LW, 27, WF(L"狂熱時間 x2　%d 秒", (int)((g_feverUntil - now) / 1000) + 1), ((now / 200) & 1) ? 0xff7a3a : 0xffe25a, F_HUD);
+        if (g_combo >= 3 && now - g_lastPickT < 1300) Txt(0, 30, LW, 43, g_mode == GM_SORT ? WF(L"%d 連續正確！", g_combo) : WF(L"%d 連擊！ x%.1f", g_combo, 1.f + g_combo / 10.f), 0xffe25a, F_HUD);
+        if (g_mode == GM_SORT) Txt(160, 0, 205, 15, WF(L"對 %d／錯 %d", g_sortRight, g_sortWrong), 0xcfe8ff, F_SMALL, 1);
+        if (now < g_toastUntil) {
+            if (g_mode == GM_SORT) { int tw = TW(F_SMALL, g_toast) + 10, l = std::max(2, LW / 2 - tw / 2); Panel(c, l, 96, l + tw, 108); Txt((float)l, 96, (float)l + tw, 108, g_toast, 0xffffff, F_SMALL); }
+            else BottomMsg(c, g_toast, 0xffffff, LW / 2);
+        }
     }
     Tooltip(c);
 }
@@ -1605,19 +1917,21 @@ static void RenderResult(Canvas& c, float t, int frame) {
     BlendR(c, 0, 0, LW, LH, 0x07101c, 0.5f);
     int x0 = 58, x1 = 198, y0 = 20, y1 = 126;
     WoodPanel(c, x0, y0, x1, y1);
-    std::wstring title = g_mode == GM_TA ? L"時間到！" : L"沙灘被淹沒了！";
+    std::wstring title = g_mode == GM_SURV ? L"沙灘被淹沒了！" : L"時間到！";
     Txt((float)x0, (float)y0 + 5, (float)x1, (float)y0 + 22, title, 0xffe25a, F_BIG);
     std::vector<std::wstring> lines;
     if (g_mode == GM_TA) { lines.push_back(WF(L"分數：%d", g_score)); lines.push_back(WF(L"撿了 %d 個", g_runPicked)); lines.push_back(WF(L"最高紀錄：%d", S.bestTA)); }
+    else if (g_mode == GM_SORT) { lines.push_back(WF(L"分數：%d", g_score)); lines.push_back(WF(L"分對 %d 個，分錯 %d 個", g_sortRight, g_sortWrong)); lines.push_back(WF(L"最高紀錄：%d", S.bestSort)); }
     else { lines.push_back(WF(L"撐了 %d 秒", (int)(g_runT / 1000))); lines.push_back(WF(L"撿了 %d 個", g_runPicked)); lines.push_back(WF(L"最久紀錄：%d 秒", S.bestSurvSec)); }
     int y = y0 + 26;
     for (auto& l : lines) { Txt((float)x0, (float)y, (float)x1, (float)y + 11, l, 0xffffff, F_HUD); y += 12; }
     if (g_newBest) Txt((float)x0, (float)y, (float)x1, (float)y + 10, L"★ 新紀錄！", ((Now() / 300) & 1) ? 0xffe25a : 0xff9a1f, F_SMALL);
     DrawSpr(c, SP_COIN, x0 + 40, y + 12);
     Txt((float)x0 + 50, (float)y + 10, (float)x1 - 20, (float)y + 22, WF(L"獎勵 +$%d", g_runReward), 0xffe25a, F_HUD, 1);
-    int bw = 58;
+    int bw = 44;
     UIButton(c, x0 + 8, y1 - 19, x0 + 8 + bw, y1 - 6, L"再玩一次", B_AGAIN, 0x2e9e4f);
     UIButton(c, x1 - 8 - bw, y1 - 19, x1 - 8, y1 - 6, L"回首頁", B_TITLE, 0x3a7bd5);
+    UIButton(c, (x0 + x1) / 2 - 16, y1 - 19, (x0 + x1) / 2 + 16, y1 - 6, L"排行", B_RANK, 0x7a5cd6);
 }
 static void OverlayFrame(Canvas& c, int x0, int y0, int x1, int y1, const std::wstring& title) {
     g_btns.clear(); g_texts.clear();   // 視窗打開時只顯示、只能按裡面的東西
@@ -1631,6 +1945,34 @@ static void RenderShop(Canvas& c) {
     OverlayFrame(c, x0, y0, x1, y1, L"商店");
     DrawSpr(c, SP_COIN, x0 + 8, y0 + 7);
     Txt((float)x0 + 18, (float)y0 + 3, (float)x0 + 80, (float)y0 + 17, WF(L"$ %d", S.money), 0xffe25a, F_HUD, 1);
+    UIButton(c, x1 - 92, y0 + 4, x1 - 58, y0 + 16, L"升級", B_TAB0, g_shopTab == 0 ? 0xe08a1e : 0x45526a);
+    UIButton(c, x1 - 56, y0 + 4, x1 - 22, y0 + 16, L"外觀", B_TAB1, g_shopTab == 1 ? 0xe08a1e : 0x45526a);
+    if (g_shopTab == 1) {
+        int y = y0 + 21;
+        Txt((float)x0 + 8, (float)y, (float)x1 - 8, (float)y + 10, L"袋子顏色（黃金袋子：丟袋收入 +5%）", 0xffffff, F_SMALL, 1);
+        y += 11;
+        int cw = (x1 - x0 - 12) / 5;
+        for (int k = 0; k < 5; k++) {
+            int cx0 = x0 + 6 + k * cw, cx1 = cx0 + cw - 2;
+            FillR(c, cx0, y, cx1, y + 50, S.bagSkin == k ? 0x3a4a72 : 0x283458); Frame(c, cx0, y, cx1, y + 50, S.bagSkin == k ? 0xffd23a : 0x0b0f1c);
+            int old = g_bagSkin; g_bagSkin = k; DrawBag(c, (cx0 + cx1) / 2, y + 24, 0.55f, true, false, 0); g_bagSkin = old;
+            Txt((float)cx0, (float)y + 24, (float)cx1, (float)y + 33, SKINS[k].name, 0xffffff, F_SMALL);
+            bool own = S.skinsOwned & (1u << k);
+            std::wstring lab = S.bagSkin == k ? std::wstring(L"使用中") : own ? std::wstring(L"使用") : P_IsDemo() && k ? std::wstring(L"完整版") : WF(L"$%d", SKINS[k].price);
+            UIButton(c, cx0 + 3, y + 35, cx1 - 3, y + 47, lab, B_SKIN0 + k, S.bagSkin == k ? 0xe08a1e : own ? 0x3a7bd5 : 0x2e9e4f, S.bagSkin != k && (own || S.money >= SKINS[k].price || P_IsDemo()));
+        }
+        y += 56;
+        Txt((float)x0 + 8, (float)y, (float)x1 - 8, (float)y + 10, WF(L"沙灘主題（目前：") + THEMES[S.theme].name + L"）", 0xffffff, F_SMALL, 1);
+        y += 12;
+        int tw = (x1 - x0 - 16) / 3;
+        for (int t = 0; t < 3; t++) {
+            bool own = S.themesOwned & (1u << t);
+            std::wstring lab = std::wstring(THEMES[t].name) + (S.theme == t ? L"・使用中" : own ? L"" : P_IsDemo() && t ? L"・完整版" : WF(L" $%d", THEMES[t].price));
+            u32 col = S.theme == t ? 0xe08a1e : (own ? 0x3a7bd5 : 0x7a5cd6);
+            UIButton(c, x0 + 8 + t * (tw + 2), y, x0 + 8 + t * (tw + 2) + tw, y + 15, lab, B_TH0 + t, col, own || S.money >= THEMES[t].price || P_IsDemo());
+        }
+        return;
+    }
     int y = y0 + 20;
     for (int i = 0; i < NSHOP; i++) {
         int rh = 19;
@@ -1656,24 +1998,35 @@ static void RenderShop(Canvas& c) {
     }
 }
 static void RenderStats(Canvas& c) {
-    int x0 = 10, x1 = LW - 10, y0 = 6, y1 = LH - 6;
-    OverlayFrame(c, x0, y0, x1, y1, L"成就／統計");
-    std::vector<std::wstring> st = {
-        WF(L"等級 Lv.%d（%d/%d）", S.level, S.xp, XpNeed(S.level)), WF(L"累計撿垃圾：%d", S.picked), WF(L"丟掉袋數：%d", S.discards),
-        WF(L"累計收入：$%d", S.earned), WF(L"漂流瓶：%d", S.msgBottles), WF(L"最高連擊：%d", S.bestCombo),
-        WF(L"海鷗禮物：%d", S.gulls), WF(L"限時最高：%d 分", S.bestTA), WF(L"生存最久：%d 秒", S.bestSurvSec),
-        WF(L"連續登入：%d 天", S.streak), WF(L"流進海裡：%d 個", S.lost), WF(L"最久零流失：%d 秒", S.bestNoLoss) };
-    int y = y0 + 19;
-    for (auto& s : st) { Txt((float)x0 + 8, (float)y, (float)x0 + 100, (float)y + 9, s, 0xffffff, F_SMALL, 1); y += 9; }
-    int ax = x0 + 104;
-    FillR(c, ax - 3, y0 + 20, ax - 2, y1 - 6, 0x3a4a72);
-    y = y0 + 17;
+    int x0 = 8, x1 = LW - 8, y0 = 2, y1 = LH - 2;
+    int got = 0; for (int i = 0; i < NACH; i++) got += (S.ach >> i) & 1;
+    OverlayFrame(c, x0, y0, x1, y1, g_statTab == 0 ? L"統計" : WF(L"成就 %d/%d", got, NACH));
+    UIButton(c, x0 + 8, y0 + 4, x0 + 42, y0 + 16, L"統計", B_STAB0, g_statTab == 0 ? 0xe08a1e : 0x45526a);
+    UIButton(c, x0 + 44, y0 + 4, x0 + 78, y0 + 16, L"成就", B_STAB1, g_statTab == 1 ? 0xe08a1e : 0x45526a);
+    if (g_statTab == 0) {
+        std::vector<std::wstring> st = {
+            WF(L"等級 Lv.%d（%d/%d）", S.level, S.xp, XpNeed(S.level)), WF(L"累計撿垃圾：%d", S.picked), WF(L"丟掉袋數：%d", S.discards),
+            WF(L"累計收入：$%d", S.earned), WF(L"漂流瓶：%d", S.msgBottles), WF(L"最高連擊：%d", S.bestCombo),
+            WF(L"海鷗禮物：%d", S.gulls), WF(L"連續登入：%d 天", S.streak), WF(L"流進海裡：%d 個", S.lost),
+            WF(L"限時最高：%d 分", S.bestTA), WF(L"生存最久：%d 秒", S.bestSurvSec), WF(L"分類最高：%d 分", S.bestSort),
+            WF(L"最久零流失：%d 秒", S.bestNoLoss), WF(L"救了小海龜：%d 隻", S.turtles), WF(L"挖到寶箱：%d 個", S.chests),
+            WF(L"狂熱時間：%d 次", S.fevers), std::wstring(L"排行榜名字：") + Nick(), WF(L"圖鑑：%d/%d", BookCount(), NT) };
+        int y = y0 + 21, half = (int)(st.size() + 1) / 2;
+        for (int i = 0; i < (int)st.size(); i++) {
+            int col = i / half, row = i % half;
+            float cx = (float)x0 + 8 + col * 118;
+            Txt(cx, (float)y + row * 12, cx + 116, (float)y + row * 12 + 11, st[i], 0xffffff, F_SMALL, 1);
+        }
+        return;
+    }
+    int y = y0 + 19, half = (NACH + 1) / 2;
     for (int i = 0; i < NACH; i++) {
-        bool got = S.ach & (1u << i);
-        DrawSpr(c, SP_STAR, ax, y + 1, false, false, 1, 0x555c6a, got ? 0.f : 0.85f);
-        Txt((float)ax + 7, (float)y, (float)x1 - 6, (float)y + 9,
-            std::wstring(ACH[i].name) + L"：" + ACH[i].desc + WF(L"（$%d）", ACH[i].reward), got ? 0xffe25a : 0x8a96b0, F_SMALL, 1);
-        y += 8;
+        bool g = S.ach & (1u << i);
+        int col = i / half, row = i % half;
+        int ax = x0 + 7 + col * 119, ay = y + row * 13;
+        DrawSpr(c, SP_STAR, ax, ay + 2, false, false, 1, 0x555c6a, g ? 0.f : 0.85f);
+        Txt((float)ax + 7, (float)ay, (float)ax + 117, (float)ay + 7, std::wstring(ACH[i].name) + WF(L"（$%d）", ACH[i].reward), g ? 0xffe25a : 0x8a96b0, F_SMALL, 1);
+        Txt((float)ax + 7, (float)ay + 6, (float)ax + 117, (float)ay + 13, ACH[i].desc, g ? 0xcfe8ff : 0x6f7b95, F_SMALL, 1);
     }
 }
 static void RenderHelp(Canvas& c) {
@@ -1685,11 +2038,11 @@ static void RenderHelp(Canvas& c) {
         L"・把袋子拖到綠色回收桶丟掉換錢，不用裝滿也能丟",
         L"・裝滿再丟多 20%；連擊、漂流瓶、黃金時刻都有獎勵",
         L"・海鷗飛過點牠有禮物；螃蟹不是垃圾，點到會扣錢",
-        L"・每日任務：每天 3 個，完成自動領錢",
+        L"・每日任務、每日轉盤、線上排行榜；連擊 15 進入狂熱時間",
         L"・圖鑑：收集 12 種垃圾；設定裡可以換沙灘主題",
         L"・商店：擴充袋子、自動夾子、價值、幸運星、大掃把、攔截網",
         L"・返回鍵：關閉視窗／暫停；在首頁按返回鍵離開",
-        L"・電腦版（exe）和手機版功能一樣",
+        L"・小海龜要回家（先撿牠前面的垃圾）、寶藏記號點 5 下挖寶",
     };
     const wchar_t* L_[] = {
         L"・每 3 秒沖上一個垃圾（最多 50 個），慢慢漂向海；2 分鐘沒撿就流進海扣 $1",
@@ -1697,11 +2050,11 @@ static void RenderHelp(Canvas& c) {
         L"・袋子拖到桌面「資源回收筒」丟掉換錢，不用裝滿也能丟",
         L"・全螢幕時改用遊戲裡的綠色回收桶；裝滿再丟多 20%",
         L"・連擊、漂流瓶、黃金時刻、海鷗有獎勵；暴風雨時漂得更快",
-        L"・螃蟹不是垃圾！點到會扣錢",
+        L"・小海龜要回家（先撿牠前面的垃圾）、寶藏記號點 5 下挖寶",
         L"・商店：擴充袋子、自動夾子、價值、幸運星、大掃把、攔截網",
         L"・Alt+S+P 隱身　Alt+S+T 恢復",
         L"・F11 全螢幕　Ctrl+滾輪 縮放　Esc 返回／暫停",
-        L"・每日任務、圖鑑、沙灘主題（設定裡），右鍵開選單",
+        L"・每日任務、轉盤、排行榜、分類挑戰；連擊 15 進入狂熱時間",
     };
     int y = y0 + 21;
     for (auto s : (P_IsMobile() ? LM : L_)) { Txt((float)x0 + 8, (float)y, (float)x1 - 6, (float)y + 11, s, 0xffffff, F_SMALL, 1); y += 11; }
@@ -1833,6 +2186,57 @@ static void RenderSync(Canvas& c) {
         Txt((float)x0, (float)y0 + 113, (float)x1, (float)y0 + 124, L"不要把同步碼給別人，拿到的人可以改你的進度", 0x8a96b0, F_SMALL);
     }
 }
+static void RenderWheel(Canvas& c) {
+    int x0 = 40, x1 = LW - 40, y0 = 4, y1 = LH - 4;
+    OverlayFrame(c, x0, y0, x1, y1, L"每日幸運轉盤");
+    float cx = LW / 2.f, cy = 72, R = 40;
+    for (int y = (int)(cy - R - 1); y <= (int)(cy + R + 1); y++) for (int x = (int)(cx - R - 1); x <= (int)(cx + R + 1); x++) {
+        float dx = x + 0.5f - cx, dy = y + 0.5f - cy, r = sqrtf(dx * dx + dy * dy);
+        if (r > R + 1) continue;
+        if (r > R - 1) { PSet(c, x, y, 0x0b0f1c); continue; }
+        float ang = atan2f(dx, -dy) * 57.29578f; if (ang < 0) ang += 360;
+        float rel = fmodf(ang - g_wheelAngle + 3600.f, 360.f);
+        int seg = (int)(rel / 45.f) % 8;
+        u32 col = WHEEL[seg].col;
+        if (fmodf(rel, 45.f) < 1.2f) col = 0xffffff;
+        if (r < 6) col = r < 4 ? 0xffd23a : 0x0b0f1c;
+        PSet(c, x, y, ((x + y) & 1) && r > R - 4 ? Mix(col, 0xffffff, 0.25f) : col);
+    }
+    for (int i = 0; i < 8; i++) {
+        float a = (g_wheelAngle + i * 45 + 22.5f) / 57.29578f;
+        float tx = cx + sinf(a) * R * 0.64f, ty = cy - cosf(a) * R * 0.64f;
+        Txt(tx - 16, ty - 5, tx + 16, ty + 5, WHEEL[i].label, 0xffffff, F_SMALL);
+    }
+    for (int k = 0; k < 6; k++) FillR(c, (int)cx - 3 + k / 2, (int)(cy - R - 6 + k), (int)cx + 4 - k / 2, (int)(cy - R - 5 + k), 0xffd23a);
+    FillR(c, (int)cx - 1, (int)(cy - R - 7), (int)cx + 2, (int)(cy - R - 6), 0x0b0f1c);
+    bool ready = WheelReady();
+    if (g_wheelSpinning) Txt((float)x0, (float)y1 - 20, (float)x1, (float)y1 - 6, L"轉呀轉…", 0xffe25a, F_HUD);
+    else if (ready) UIButton(c, (int)cx - 30, y1 - 21, (int)cx + 30, y1 - 6, L"轉！", B_SPIN, 0xe08a1e, true, F_HUD);
+    else Txt((float)x0, (float)y1 - 20, (float)x1, (float)y1 - 6, g_wheelPrize >= 0 ? std::wstring(L"抽到 ") + WHEEL[g_wheelPrize].label + L"！明天再來" : std::wstring(L"今天已經轉過了，明天再來"), 0xcfe8ff, F_SMALL);
+}
+static void RenderRank(Canvas& c) {
+    int x0 = 10, x1 = LW - 10, y0 = 4, y1 = LH - 4;
+    OverlayFrame(c, x0, y0, x1, y1, L"線上排行榜");
+    const wchar_t* bn[3] = { L"限時", L"生存", L"分類" };
+    for (int i = 0; i < 3; i++) UIButton(c, x0 + 8 + i * 40, y0 + 19, x0 + 46 + i * 40, y0 + 31, bn[i], B_RB0 + i, g_rankBoard == i ? 0xe08a1e : 0x45526a);
+    const wchar_t* unit = g_rankBoard == 1 ? L" 秒" : L" 分";
+    int y = y0 + 34;
+    if (!g_rankStatus.empty()) Txt((float)x0, (float)y + 30, (float)x1, (float)y + 42, g_rankStatus, 0xcfe8ff, F_SMALL);
+    for (size_t i = 0; i < g_rankRows.size() && i < 8; i++) {
+        const RankRow& r = g_rankRows[i];
+        int ry = y + (int)i * 10;
+        FillR(c, x0 + 6, ry, x1 - 6, ry + 9, r.me ? 0x4a3a10 : ((i & 1) ? 0x232d4d : 0x283458));
+        u32 rc = r.rank == 1 ? 0xffd23a : r.rank == 2 ? 0xd8dee3 : r.rank == 3 ? 0xe0a060 : 0xffffff;
+        Txt((float)x0 + 8, (float)ry, (float)x0 + 30, (float)ry + 9, WF(L"%d", r.rank), rc, F_SMALL);
+        Txt((float)x0 + 34, (float)ry, (float)x1 - 60, (float)ry + 9, r.name, r.me ? 0xffe25a : 0xffffff, F_SMALL, 1);
+        Txt((float)x1 - 60, (float)ry, (float)x1 - 10, (float)ry + 9, WF(L"%d", r.score) + unit, 0xffe25a, F_SMALL, 2);
+    }
+    int my = y1 - 17;
+    int best = g_rankBoard == 0 ? S.bestTA : g_rankBoard == 1 ? S.bestSurvSec : S.bestSort;
+    std::wstring me = std::wstring(L"我：") + Nick() + WF(L"　最佳 %d", best) + unit + (g_myRank > 0 ? WF(L"　第 %d 名", g_myRank) : std::wstring(L""));
+    Txt((float)x0 + 8, (float)my, (float)x1 - 50, (float)my + 12, me, 0xcfe8ff, F_SMALL, 1);
+    UIButton(c, x1 - 48, my, x1 - 8, my + 12, L"換名字", B_NICK, 0x7a5cd6);
+}
 static void RenderDemoEnd(Canvas& c) {
     g_btns.clear(); g_texts.clear();
     BlendR(c, 0, 0, LW, LH, 0x05080f, 0.6f);
@@ -1887,6 +2291,8 @@ static void Game_Render(Canvas& c) {
     case OV_SETTINGS: RenderSettings(c); break;
     case OV_SYNC: RenderSync(c); break;
     case OV_DEMOEND: RenderDemoEnd(c); break;
+    case OV_WHEEL: RenderWheel(c); break;
+    case OV_RANK: RenderRank(c); break;
     default: break;
     }
     if (P_IsMobile()) RenderCorePopup(c);

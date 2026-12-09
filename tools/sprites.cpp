@@ -23,6 +23,9 @@ int main(int, char** argv) {
     Out(d, "gull", 11, 5, [](Canvas& c) { DrawSpr(c, SP_GULL[0], 0, 0); });
     Out(d, "star", 5, 5, [](Canvas& c) { DrawSpr(c, SP_STAR, 0, 0); });
     Out(d, "bag", 30, 32, [](Canvas& c) { DrawBag(c, 15, 31, 1.f, true, false, 0); });
+    Out(d, "turtle", 7, 8, [](Canvas& c) { DrawSpr(c, SP_TURTLE[0], 0, 0); });
+    Out(d, "chest", 10, 8, [](Canvas& c) { DrawSpr(c, SP_CHEST, 0, 0); });
+    Out(d, "bag_gold", 30, 32, [](Canvas& c) { g_bagSkin = 4; DrawBag(c, 15, 31, 1.f, true, false, 0); g_bagSkin = 0; });
     Out(d, "bin", 22, 24, [](Canvas& c) { DrawBin(c, 3, 19, 23, false); });
     return 0;
 }

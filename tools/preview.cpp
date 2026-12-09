@@ -67,5 +67,23 @@ int main(int argc, char** argv) {
     S.theme = 0; GenBeach(0);
     StartRun(GM_TA); step(20000); for (int i = 0; i < 8 && !g_trash.empty(); i++) { PickAt((int)g_trash.size() - 1); g_now += 200; } dump("12_timeattack");
     step(42000); dump("13_result");
+    // ---- v2.5 新畫面
+    LeaveRunToTitle(); S.wheelDay = 0; S.bestSort = 34; g_now += 3000; Game_Update(); g_cpopQ.clear(); g_cpopOn = false; dump("20_title4");
+    StartRun(GM_SORT); step(6000); g_toastUntil = 0;
+    if (!g_trash.empty()) { g_held = g_trash.back(); g_trash.pop_back(); g_holding = true; g_heldX = 100; g_heldY = 118; g_mx = 100; g_my = 118; g_mouseIn = true; }
+    g_score = 18; g_sortRight = 9; g_sortWrong = 1; g_combo = 4; g_lastPickT = g_now; dump("21_sort");
+    g_holding = false; LeaveRunToTitle(); StartCasual(); GetBag();
+    g_turtle.on = true; g_turtle.x = 120; g_turtle.y = 100; g_turtle.stuckMs = 2000;
+    g_treasure.on = true; g_treasure.x = 60; g_treasure.y = 112; g_treasure.hits = 2; g_treasure.until = g_now + 30000;
+    g_feverUntil = g_now + 6000; S.bagSkin = 4; g_bagSkin = 4; S.bagCount = 20; g_toastUntil = 0; g_cpopQ.clear(); g_cpopOn = false;
+    dump("22_casual_events");
+    S.money = 450; S.skinsOwned = 3; g_ov = OV_SHOP; g_shopTab = 1; dump("23_shop_skins"); g_shopTab = 0;
+    g_ov = OV_STATS; g_statTab = 0; S.turtles = 2; S.chests = 1; dump("24_stats"); g_statTab = 1; S.ach = 0x5A5A5; dump("25_ach");
+    g_ov = OV_WHEEL; g_wheelAngle = -30; dump("26_wheel");
+    g_ov = OV_RANK; g_rankStatus.clear(); g_rankRows.clear();
+    const wchar_t* nm[] = { L"勇敢的海龜#123", L"快樂的螃蟹#77", L"閃亮的海豚#901", L"認真的小魚#5", L"酷酷的鯨魚#640" };
+    for (int i = 0; i < 5; i++) g_rankRows.push_back({ i + 1, nm[i], 120 - i * 17, i == 3 });
+    g_myRank = 4; S.bestTA = 69; dump("27_rank");
+    g_ov = OV_NONE; LeaveRunToTitle(); StartRun(GM_SORT); step(61000); dump("28_sort_result");
     return 0;
 }
