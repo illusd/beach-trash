@@ -26,7 +26,7 @@ void P_Popup(const std::wstring& s) { CorePopup(s); }
 bool P_Fullscreen() { return true; }
 bool P_IsMobile() { return true; }
 bool P_IsWeb() { return true; }
-bool P_IsDemo() { return true; }
+bool P_IsDemo() { return false; }   // 網頁版也是完整版
 void P_OpenUrl(const char* url) { js_open_url(url, (int)strlen(url)); }
 bool P_CanExit() { return false; }
 void P_Minimize() {}
