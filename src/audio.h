@@ -28,9 +28,16 @@ static const signed char T2_LEAD[32] = {   // 夜晚（慢）
 static const signed char T2_BASS[32] = {
     48,H,H,H, H,H,H,H, 43,H,H,H, H,H,H,H,   45,H,H,H, H,H,H,H, 41,H,H,H, H,H,H,H };
 static const char T2_DRUM[] = "h.......h.......h.......h...h...";
+static const signed char T3_LEAD[64] = {   // 聖誕（Jingle Bells，1857 年，公有領域）
+    76,H,76,H, 76,H,H,H,  76,H,76,H, 76,H,H,H,  76,H,79,H, 72,H,H,74,  76,H,H,H, H,H,0,0,
+    77,H,77,H, 77,H,H,77, 77,H,76,H, 76,H,76,76, 76,H,74,H, 74,H,76,H,  74,H,H,H, 79,H,H,H };
+static const signed char T3_BASS[64] = {
+    48,H,H,H, 55,H,H,H,  48,H,H,H, 55,H,H,H,  48,H,H,H, 55,H,H,H,  48,H,H,H, 52,H,H,H,
+    41,H,H,H, 48,H,H,H,  48,H,H,H, 55,H,H,H,  43,H,H,H, 50,H,H,H,  43,H,H,H, 47,H,H,H };
+static const char T3_DRUM[] = "k.hhs.hhk.hhs.hhk.hhs.hhk.hhs.hhk.hhs.hhk.hhs.hhk.hhs.hhk.hhs.hh";
 #undef H
-static const Track TRACKS[3] = {
-    { 112, 64, T0_LEAD, T0_BASS, T0_DRUM }, { 150, 32, T1_LEAD, T1_BASS, T1_DRUM }, { 80, 32, T2_LEAD, T2_BASS, T2_DRUM } };
+static const Track TRACKS[4] = {
+    { 112, 64, T0_LEAD, T0_BASS, T0_DRUM }, { 150, 32, T1_LEAD, T1_BASS, T1_DRUM }, { 80, 32, T2_LEAD, T2_BASS, T2_DRUM }, { 132, 64, T3_LEAD, T3_BASS, T3_DRUM } };
 
 struct Synth {
     int sr = 48000;
@@ -68,7 +75,7 @@ struct Synth {
     float Noise() { noise ^= noise << 13; noise ^= noise >> 17; noise ^= noise << 5; return (noise & 0xFFFF) / 32768.f - 1.f; }
     void Render(float* out, int frames, int track, bool musicOn, bool sfxOn) {
         if (track != cur) { cur = track; pos = 0; lastStep = -1; ampL = ampB = drumEnv = 0; fade = 0; }
-        const Track* T = (track >= 0 && track < 3) ? &TRACKS[track] : nullptr;
+        const Track* T = (track >= 0 && track < 4) ? &TRACKS[track] : nullptr;
         double stepLen = T ? sr * 60.0 / T->bpm / 4.0 : 1;
         float dL = expf(-3.5f / sr), dB = expf(-1.2f / sr), dK = expf(-16.f / sr), dS = expf(-20.f / sr), dH = expf(-45.f / sr);
         float fadeStep = 1.f / (sr * 0.4f);

@@ -388,6 +388,7 @@ static void PaintPopup(HDC dc) {
     BitBlt(dc, 0, 0, W * ps, H * ps, mdc, 0, 0, SRCCOPY);
     SelectObject(mdc, ob); DeleteObject(bmp); DeleteDC(mdc);
 }
+static u32 g_popDur = 2300;
 static void ShowNextPopup();
 static LRESULT CALLBACK PopProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
@@ -396,9 +397,9 @@ static LRESULT CALLBACK PopProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_NCHITTEST: return HTTRANSPARENT;
     case WM_TIMER: {
         u32 e = GetTickCount() - g_popT0;
-        if (e > 2300) { KillTimer(h, 1); ShowWindow(h, SW_HIDE); g_popActive = false; ShowNextPopup(); return 0; }
+        if (e > g_popDur) { KillTimer(h, 1); ShowWindow(h, SW_HIDE); g_popActive = false; ShowNextPopup(); return 0; }
         BYTE a = 255;
-        if (e < 120) a = (BYTE)(255 * e / 120); else if (e > 1800) a = (BYTE)(255 * (2300 - e) / 500);
+        if (e < 120) a = (BYTE)(255 * e / 120); else if (e > g_popDur - 500) a = (BYTE)(255 * (g_popDur - e) / 500);
         SetLayeredWindowAttributes(h, 0, a, LWA_ALPHA);
         return 0;
     }
@@ -410,14 +411,21 @@ static void ShowNextPopup() {
     g_popText = g_popQ.front(); g_popQ.pop_front();
     HMONITOR mon = MonitorFromWindow(IsWindowVisible(g_hwnd) ? g_hwnd : NULL, MONITOR_DEFAULTTOPRIMARY);
     MONITORINFO mi = { sizeof(mi) }; GetMonitorInfoW(mon, &mi);
-    g_popPs = std::max(2, (int)lround(3.0 * g_dpi / 96.0));
-    int ps = g_popPs;
-    if (g_popFont) DeleteObject(g_popFont);
-    g_popFont = CreateFontW(-(int)lround(10.0 * ps), 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-        CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Microsoft JhengHei UI");
-    HGDIOBJ o = SelectObject(g_measDC, g_popFont);
-    SIZE ts; GetTextExtentPoint32W(g_measDC, g_popText.c_str(), (int)g_popText.size(), &ts);
-    SelectObject(g_measDC, o);
+    int maxW = (int)((mi.rcWork.right - mi.rcWork.left) * 0.9);
+    int ps = std::max(2, (int)lround(3.0 * g_dpi / 96.0));
+    SIZE ts{};
+    for (;;) {   // 長的字（漂流瓶知識）太寬就縮小，不要超出螢幕
+        if (g_popFont) DeleteObject(g_popFont);
+        g_popFont = CreateFontW(-(int)lround(10.0 * ps), 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+            CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Microsoft JhengHei UI");
+        HGDIOBJ o = SelectObject(g_measDC, g_popFont);
+        GetTextExtentPoint32W(g_measDC, g_popText.c_str(), (int)g_popText.size(), &ts);
+        SelectObject(g_measDC, o);
+        if (ps <= 1 || (28 + (ts.cx + ps - 1) / ps + 10) * ps <= maxW) break;
+        ps--;
+    }
+    g_popPs = ps;
+    g_popDur = g_popText.size() > 24 ? 4200 : 2300;
     g_popW = 28 + (ts.cx + ps - 1) / ps + 10; g_popH = 28;
     int W = g_popW * ps, H = g_popH * ps;
     int x = (mi.rcWork.left + mi.rcWork.right - W) / 2, y = mi.rcWork.top + (mi.rcWork.bottom - mi.rcWork.top) * 2 / 5 - H / 2;

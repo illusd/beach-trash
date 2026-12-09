@@ -18,7 +18,8 @@ for f in os.listdir(spr_dir):
     im.resize((im.width * 8, im.height * 8), Image.NEAREST).save(os.path.join(out, 'assets/img', f[:-4] + '.png'), optimize=True)
 pick = {'02_title': 'title', '04_casual': 'casual', '04b_storm_drift': 'storm', '08_shop': 'shop', '12_timeattack': 'timeattack',
         '07_book': 'book', '11_night': 'night', '06_quests': 'quests', '09c_sync_linked': 'sync',
-        '21_sort': 'sort', '22_casual_events': 'events', '23_shop_skins': 'skins', '26_wheel': 'wheel'}
+        '21_sort': 'sort', '22_casual_events': 'events', '23_shop_skins': 'skins', '26_wheel': 'wheel',
+        '31_xmas_casual': 'xmas', '35_facts': 'facts'}
 for k, v in pick.items():
     Image.open(os.path.join(shots_d, k + '.ppm')).convert('RGB').save(os.path.join(out, 'assets/shots', v + '.webp'), lossless=True, method=6)
 Image.open(os.path.join(shots_m, '03_casual_nobag.ppm')).convert('RGB').save(os.path.join(out, 'assets/shots/mobile.webp'), lossless=True, method=6)

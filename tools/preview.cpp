@@ -85,5 +85,20 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 5; i++) g_rankRows.push_back({ i + 1, nm[i], 120 - i * 17, i == 3 });
     g_myRank = 4; S.bestTA = 69; dump("27_rank");
     g_ov = OV_NONE; LeaveRunToTitle(); StartRun(GM_SORT); step(61000); dump("28_sort_result");
+    // ---- v2.6
+    LeaveRunToTitle(); g_xmas = true; g_globalTotal = 13480; S.globalPend = 12; S.level = 6; S.bagSkin = 0; g_bagSkin = 0; S.wheelDay = DayNum(time(nullptr));
+    dump("30_title_xmas");
+    StartCasual(); g_specials.clear(); g_cpopQ.clear(); g_cpopOn = false; g_toastUntil = 0;
+    { Special d{}; d.kind = SPC_DOLPHIN; d.x = 60; d.dir = 1; d.t0 = g_now - 800; d.until = g_now + 4000; g_specials.push_back(d);
+      Special b{}; b.kind = SPC_BARREL; b.x = 110; b.y = 108; b.hits = 3; b.t0 = g_now - 2000; b.until = g_now + 40000; g_specials.push_back(b);
+      Special g{}; g.kind = SPC_GIFT; g.x = 160; g.y = 120; g.t0 = g_now; g.until = g_now + 40000; g_specials.push_back(g); }
+    g_turtle.on = false; g_treasure.on = false; g_feverUntil = 0; dump("31_xmas_casual");
+    g_xmas = false; GenBeach(2); g_specials.clear();
+    { Special st{}; st.kind = SPC_STAR; st.x = 200; st.y = 8; st.t0 = g_now - 600; st.until = g_now + 3000; g_specials.push_back(st); }
+    dump("32_night_star"); GenBeach(0); g_specials.clear();
+    S.facts = 0x2F5u; S.msgBottles = 9; S.dolphins = 3; S.barrels = 1; S.gifts = 4; S.stars = 1;
+    g_ov = OV_STATS; g_statTab = 0; dump("33_stats"); g_statTab = 2; S.ach |= 0x500000u; dump("34_ach2");
+    g_ov = OV_BOOK; g_bookTab = 1; g_factPage = 0; dump("35_facts"); g_bookTab = 0;
+    g_ov = OV_NONE; CorePopup(std::wstring(L"漂流瓶裡的新知識：") + FACTS[6] + L" +$10"); g_toastUntil = 0; g_now += 100; Game_Update(); dump("36_fact_popup");
     return 0;
 }
