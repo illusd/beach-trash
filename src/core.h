@@ -43,7 +43,7 @@ std::string P_LoadFile();
 // ================================================================ 設定
 static const int LW = 256, LH = 144;
 static const int BEACH_MAX = 50;
-static const u32 CASUAL_SPAWN_MS = 3000;
+static const u32 CASUAL_SPAWN_MS = 1500, CASUAL_FAST_MS = 600, CASUAL_FAST_BELOW = 15, CASUAL_MIN_ON_ENTER = 12;
 static const int BASE_CAP = 50, UPGRADE_COST = 50, UPGRADE_ADD = 6;
 static const int BAG_CX = 236, BAG_BOTTOM = 140;
 static const int BIN_X0 = 202, BIN_X1 = 218, BIN_BOTTOM = 140;
@@ -1221,6 +1221,7 @@ static void PutBackHeld() { if (g_holding) { InsertTrash(g_held); g_holding = fa
 static void StartCasual() {
     if (g_mode != GM_CASUAL) { g_trash = g_casualBackup; g_mode = GM_CASUAL; }
     g_scene = SC_PLAY; g_ov = OV_NONE;
+    while ((int)g_trash.size() < (int)CASUAL_MIN_ON_ENTER && SpawnTrash()) {}   // 一進沙灘就有東西撿
     if (!S.hasBag) Toast(BagKey() + L"拿垃圾袋，開始清沙灘！", 4000);
 }
 struct WheelPrize { const wchar_t* label; int money, xp, weight; u32 col; };
@@ -1559,7 +1560,11 @@ static void Game_Update() {
     if (casualSim) {
         u32 d = std::min<u32>(dt, 1000);
         g_casualAcc += d;
-        while (g_casualAcc >= CASUAL_SPAWN_MS) { g_casualAcc -= CASUAL_SPAWN_MS; SpawnTrash(); }
+        for (;;) {   // 沙灘垃圾少的時候沖得更快
+            u32 iv = (int)g_trash.size() < (int)CASUAL_FAST_BELOW ? CASUAL_FAST_MS : CASUAL_SPAWN_MS;
+            if (g_casualAcc < iv) break;
+            g_casualAcc -= iv; SpawnTrash();
+        }
         DriftTrash(d);
         g_noLossMs += d;
         if ((int)(g_noLossMs / 1000) != g_noLossSec) {
@@ -2204,7 +2209,7 @@ static void RenderHelp(Canvas& c) {
     int x0 = 10, x1 = LW - 10, y0 = 6, y1 = LH - 6;
     OverlayFrame(c, x0, y0, x1, y1, L"玩法說明");
     const wchar_t* LM[] = {
-        L"・每 3 秒沖上一個垃圾（最多 50 個），慢慢漂向海；2 分鐘沒撿就流進海扣 $1",
+        L"・每 1.5 秒沖上一個垃圾（最多 50 個）；2 分鐘沒撿會流進海扣 $1",
         L"・點右下角「拿袋子」（永遠只有一個），點垃圾裝進袋子",
         L"・把袋子拖到綠色回收桶丟掉換錢，不用裝滿也能丟",
         L"・裝滿再丟多 20%；連擊、漂流瓶、黃金時刻都有獎勵",
@@ -2216,7 +2221,7 @@ static void RenderHelp(Canvas& c) {
         L"・小海龜要回家（先撿牠前面的垃圾）、寶藏記號點 5 下挖寶",
     };
     const wchar_t* L_[] = {
-        L"・每 3 秒沖上一個垃圾（最多 50 個），慢慢漂向海；2 分鐘沒撿就流進海扣 $1",
+        L"・每 1.5 秒沖上一個垃圾（最多 50 個）；2 分鐘沒撿會流進海扣 $1",
         L"・Alt+T+C 拿垃圾袋（永遠只有一個），點垃圾裝進袋子",
         L"・袋子拖到桌面「資源回收筒」丟掉換錢，不用裝滿也能丟",
         L"・全螢幕時改用遊戲裡的綠色回收桶；裝滿再丟多 20%",
