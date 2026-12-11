@@ -1606,6 +1606,7 @@ static void Game_Update() {
                 tu.stuckMs += fdt * 1000;
                 if (tu.stuckMs > 12000) { tu.on = false; Toast(L"小海龜被垃圾擋住，只好躲回沙堆裡了…", 3000); P_Beep(2); }
             } else {
+                tu.stuckMs = 0;   // 路通了：重新計時，提示也消失
                 tu.y -= 5.f * fdt;
                 if (tu.y <= SEA_Y + 2) {
                     tu.on = false; S.turtles++; S.money += 25; S.earned += 25;
@@ -2055,7 +2056,7 @@ static void RenderPlay(Canvas& c, float t, int frame) {
         Txt(4, 0, 100, 15, sc, 0xffe25a, F_HUD, 1);
         std::wstring mid;
         u32 midCol = 0xffffff;
-        if (g_mode == GM_TA) {
+        if (g_mode == GM_TA || g_mode == GM_SORT) {   // 限時、分類都是倒數 60 秒
             int left = (int)((TA_MS - std::min(g_runT, TA_MS) + 999) / 1000);
             mid = WF(L"%d 秒", left); if (left <= 10) midCol = ((now / 250) & 1) ? 0xff5a5a : 0xffffff;
         } else mid = WF(L"%d 秒", (int)(g_runT / 1000));

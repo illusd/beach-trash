@@ -37,7 +37,7 @@ static const signed char T3_BASS[64] = {
 static const char T3_DRUM[] = "k.hhs.hhk.hhs.hhk.hhs.hhk.hhs.hhk.hhs.hhk.hhs.hhk.hhs.hhk.hhs.hh";
 #undef H
 static const Track TRACKS[4] = {
-    { 112, 64, T0_LEAD, T0_BASS, T0_DRUM }, { 150, 32, T1_LEAD, T1_BASS, T1_DRUM }, { 80, 32, T2_LEAD, T2_BASS, T2_DRUM }, { 132, 64, T3_LEAD, T3_BASS, T3_DRUM } };
+    { 112, 64, T0_LEAD, T0_BASS, T0_DRUM }, { 150, 32, T1_LEAD, T1_BASS, T1_DRUM }, { 80, 32, T2_LEAD, T2_BASS, T2_DRUM }, { 72, 64, T3_LEAD, T3_BASS, T3_DRUM } };
 
 struct Synth {
     int sr = 48000;
