@@ -492,13 +492,14 @@ struct SaveData {
     int theme = 0; unsigned themesOwned = 1;
     int upNet = 0, lost = 0, bestNoLoss = 0; bool musicOff = false, themeAuto = false;
     std::string syncCode; unsigned devId = 0; long long syncSeen = 0;
+    unsigned rankOk = 0, rankKey = 0, rankIdLast = 0, rankOld = 0;
     int dolphins = 0, stars = 0, barrels = 0, gifts = 0, globalPend = 0; unsigned facts = 0;
     int wheelDay = 0, turtles = 0, chests = 0, bestSort = 0, fevers = 0, nickA = -1, nickB = -1, bagSkin = 0; unsigned skinsOwned = 1;
 } S;
 
 enum Scene { SC_LOADING, SC_TITLE, SC_PLAY, SC_RESULT };
 enum GMode { GM_CASUAL, GM_TA, GM_SURV, GM_SORT };
-enum Overlay { OV_NONE, OV_SHOP, OV_STATS, OV_HELP, OV_PAUSE, OV_QUESTS, OV_BOOK, OV_SETTINGS, OV_SYNC, OV_DEMOEND, OV_WHEEL, OV_RANK };
+enum Overlay { OV_NONE, OV_SHOP, OV_STATS, OV_HELP, OV_PAUSE, OV_QUESTS, OV_BOOK, OV_SETTINGS, OV_SYNC, OV_DEMOEND, OV_WHEEL, OV_RANK, OV_NICK };
 enum DragM { DR_NONE, DR_BAGPRESS, DR_BAG_DESK, DR_BAG_GAME };
 static u32 DriftMs() { return DRIFT_BASE_MS + 20000u * (u32)S.upNet; }
 enum {
@@ -507,6 +508,7 @@ enum {
     B_QUESTS, B_BOOK, B_SND, B_MUSIC, B_THAUTO, B_AUTOC, B_TH0, B_TH1, B_TH2, B_MORE, B_EXIT, B_GETBAG, B_FSROW, B_CLOSEAPP, B_MINI, B_SYNC, B_SYNC_NEW, B_SYNC_ENTER, B_SYNC_NOW, B_SYNC_OFF, B_SYNC_OK, B_SYNC_BACK,
     B_M_SORT, B_WHEEL, B_SPIN, B_RANK, B_RB0, B_RB1, B_RB2, B_NICK, B_TAB0, B_TAB1, B_STAB0, B_STAB1, B_STAB2, B_BTAB0, B_BTAB1, B_FPREV, B_FNEXT,
     B_SKIN0, B_SKIN1, B_SKIN2, B_SKIN3, B_SKIN4,
+    B_NA0, B_NA1, B_NA2, B_NA3, B_NA4, B_NA5, B_NA6, B_NA7, B_NB0, B_NB1, B_NB2, B_NB3, B_NB4, B_NB5, B_NB6, B_NB7, B_NRAND, B_NOK,
     B_DL, B_KEY0, B_KEY1, B_KEY2, B_KEY3, B_KEY4, B_KEY5, B_KEY6, B_KEY7, B_KEY8, B_KEY9, B_KEYDEL
 };
 
@@ -558,6 +560,7 @@ static bool SpecialPos(const Special& p, u32 now, float& x, float& y) {
 }
 static bool HasSpecial(int k) { for (auto& p : g_specials) if (p.kind == k) return true; return false; }
 static bool g_wheelSpinning = false; static u32 g_wheelT0 = 0; static float g_wheelFrom = 0, g_wheelTo = 0, g_wheelAngle = 0; static int g_wheelPrize = -1;
+static int g_pickA = 0, g_pickB = 0;
 static int g_shopTab = 0, g_statTab = 0, g_rankBoard = 0, g_bookTab = 0, g_factPage = 0;
 static bool g_holding = false, g_holdSel = false; static Trash g_held; static float g_heldX = 0, g_heldY = 0;
 static int g_sortRight = 0, g_sortWrong = 0;
@@ -618,6 +621,7 @@ static std::string Serialize() {
     kv("bestCombo", S.bestCombo); kv("gulls", S.gulls); kv("bestTA", S.bestTA); kv("bestSurvSec", S.bestSurvSec);
     kv("bestSurvItems", S.bestSurvItems); kv("ach", S.ach); kv("lastDaily", S.lastDaily); kv("streak", S.streak);
     kv("size", S.sizeLevel); kv("zmode", S.zmode); kv("x", S.winx); kv("y", S.winy); kv("autoCasual", S.autoCasual); kv("mute", S.mute); kv("last", S.last); kv("qDay", S.qDay); kv("qDone", S.qDone); kv("theme", S.theme); kv("themesOwned", S.themesOwned); kv("upNet", S.upNet); kv("lost", S.lost); kv("bestNoLoss", S.bestNoLoss); kv("musicOff", S.musicOff); kv("themeAuto", S.themeAuto); kv("devId", S.devId); kv("syncSeen", S.syncSeen);
+    kv("rankOk", S.rankOk); kv("rankKey", S.rankKey); kv("rankIdLast", S.rankIdLast); kv("rankOld", S.rankOld);
     kv("dolphins", S.dolphins); kv("stars", S.stars); kv("barrels", S.barrels); kv("gifts", S.gifts); kv("globalPend", S.globalPend); kv("facts", S.facts);
     kv("wheelDay", S.wheelDay); kv("turtles", S.turtles); kv("chests", S.chests); kv("bestSort", S.bestSort); kv("fevers", S.fevers);
     kv("nickA", S.nickA); kv("nickB", S.nickB); kv("bagSkin", S.bagSkin); kv("skinsOwned", S.skinsOwned);
@@ -668,6 +672,7 @@ static bool Deserialize(const std::string& data) {
         LD("bestCombo", bestCombo); LD("gulls", gulls); LD("bestTA", bestTA); LD("bestSurvSec", bestSurvSec);
         LD("bestSurvItems", bestSurvItems); LD("ach", ach); LD("lastDaily", lastDaily); LD("streak", streak);
         LD("size", sizeLevel); LD("zmode", zmode); LD("x", winx); LD("y", winy); LD("autoCasual", autoCasual); LD("mute", mute); LD("last", last); LD("qDay", qDay); LD("qDone", qDone); LD("theme", theme); LD("themesOwned", themesOwned); LD("upNet", upNet); LD("lost", lost); LD("bestNoLoss", bestNoLoss); LD("musicOff", musicOff); LD("themeAuto", themeAuto); LD("devId", devId); LD("syncSeen", syncSeen);
+        LD("rankOk", rankOk); LD("rankKey", rankKey); LD("rankIdLast", rankIdLast); LD("rankOld", rankOld);
         LD("dolphins", dolphins); LD("stars", stars); LD("barrels", barrels); LD("gifts", gifts); LD("globalPend", globalPend); LD("facts", facts);
         LD("wheelDay", wheelDay); LD("turtles", turtles); LD("chests", chests); LD("bestSort", bestSort); LD("fevers", fevers);
         LD("nickA", nickA); LD("nickB", nickB); LD("bagSkin", bagSkin); LD("skinsOwned", skinsOwned);
@@ -797,7 +802,7 @@ static void QuestEvent(int type, int amount) {
 static std::wstring BagKey() { return P_IsMobile() ? std::wstring(L"點右下角「拿袋子」") : std::wstring(L"按 Alt+T+C"); }
 
 // ================================================================ 雲端同步（同步碼 12 位數字）
-enum { REQ_PULL = 1, REQ_PUSH, REQ_CREATE, REQ_LINK, REQ_FLUSH, REQ_RANKGET = 20, REQ_RANKPUT };
+enum { REQ_PULL = 1, REQ_PUSH, REQ_CREATE, REQ_LINK, REQ_FLUSH, REQ_RANKGET = 20, REQ_RANKPUT = 21 };   // 21～23：三個榜
 static bool g_syncBusy = false, g_syncDirty = false, g_applying = false;
 static u32 g_nextSync = 0, g_syncOkAt = 0;
 static std::wstring g_syncStatus = L"";
@@ -829,6 +834,7 @@ static void ApplyRemote(const std::string& data) {
     S.winx = keep.winx; S.winy = keep.winy; S.sizeLevel = keep.sizeLevel; S.zmode = keep.zmode;
     S.mute = keep.mute; S.musicOff = keep.musicOff; S.autoCasual = keep.autoCasual;
     S.syncCode = keep.syncCode; S.devId = keep.devId; S.syncSeen = keep.syncSeen;
+    S.rankIdLast = keep.rankIdLast; S.rankOld = keep.rankOld;
     if (g_scene == SC_PLAY && g_mode != GM_CASUAL) { g_casualBackup = g_trash; g_trash = keepTrash; }
     if (!g_customBg) GenBeach(S.theme);
     P_SaveFile(Serialize());
@@ -843,9 +849,14 @@ static bool ParseRemote(const std::string& body, long long* upd, unsigned* dev, 
 }
 static const wchar_t* NICK_A[8] = { L"勇敢的", L"快樂的", L"閃亮的", L"認真的", L"酷酷的", L"可愛的", L"厲害的", L"愛海的" };
 static const wchar_t* NICK_B[8] = { L"海龜", L"螃蟹", L"海鷗", L"海豚", L"寄居蟹", L"小魚", L"海星", L"鯨魚" };
+static unsigned RankId() {
+    if (S.syncCode.empty()) return S.devId;
+    unsigned h = 2166136261u; for (unsigned char ch : S.syncCode) { h ^= ch; h *= 16777619u; }
+    return h ? h : 1;
+}
 static std::wstring Nick() {
     if (S.nickA < 0 || S.nickA > 7 || S.nickB < 0 || S.nickB > 7) { S.nickA = (int)(S.devId % 8); S.nickB = (int)((S.devId / 8) % 8); }
-    return std::wstring(NICK_A[S.nickA]) + NICK_B[S.nickB] + WF(L"#%d", (int)(S.devId % 1000));
+    return std::wstring(NICK_A[S.nickA]) + NICK_B[S.nickB] + WF(L"#%d", (int)(RankId() % 1000));
 }
 static std::string Utf8(const std::wstring& w) {
     std::string o;
@@ -868,18 +879,58 @@ static std::vector<RankRow> g_rankRows; static std::wstring g_rankStatus; static
 static const char* RANK_KEY[3] = { "ta", "surv", "sort" };
 static void RankFetch() {
     g_rankRows.clear(); g_rankStatus = L"載入中…"; g_myRank = 0;
-    char p[96]; snprintf(p, sizeof(p), "/api/rank?board=%s&dev=%u", RANK_KEY[g_rankBoard], S.devId);
+    char p[96]; snprintf(p, sizeof(p), "/api/rank?board=%s&dev=%u", RANK_KEY[g_rankBoard], RankId());
     P_Http(REQ_RANKGET, "GET", p, "", false);
 }
-static void RankSubmit(int board, int score) {
-    if (score <= 0) return;
-    char p[64]; snprintf(p, sizeof(p), "/api/rank?board=%s", RANK_KEY[board]);
-    char h[32]; snprintf(h, sizeof(h), "%u\n", S.devId);
-    P_Http(REQ_RANKPUT, "POST", p, std::string(h) + Utf8(Nick()) + "\n" + std::to_string(score), false);
+static int RankBest(int b) { return b == 0 ? S.bestTA : b == 1 ? S.bestSurvSec : S.bestSort; }
+static unsigned RankKeyNow() { return RankId() * 131u + (unsigned)(S.nickA * 8 + S.nickB) + 1u; }
+static bool g_rankInflight[3]; static unsigned g_rankSentKey[3]; static u32 g_rankNextTry = 0;
+static bool g_rankNotify = false; static int g_rankNotifyKind = 0;   // 1 = 打完一場  2 = 換名字
+static void RankTick() {
+    u32 now = Now();
+    if (now < g_rankNextTry) return;
+    g_rankNextTry = now + 2000;
+    Nick();   // 確定名字已經決定好（新存檔第一次會在這裡抽）
+    unsigned id = RankId();
+    if (S.rankIdLast != id) {   // 第一次、連上或取消同步：換了身分，舊的那筆要刪掉
+        if (S.rankIdLast && S.rankIdLast != id) S.rankOld = S.rankIdLast;
+        S.rankIdLast = id; S.rankOk = 0; g_dirty = true;
+    }
+    unsigned key = RankKeyNow();
+    if (S.rankKey != key) { S.rankKey = key; S.rankOk = 0; g_dirty = true; }
+    for (int b = 0; b < 3; b++) {
+        int best = RankBest(b);
+        if (best <= 0 || g_rankInflight[b]) continue;
+        if (((S.rankOk >> b) & 1) && !S.rankOld) continue;
+        char p[64]; snprintf(p, sizeof(p), "/api/rank?board=%s", RANK_KEY[b]);
+        char h[64]; snprintf(h, sizeof(h), "%u\n", id);
+        std::string body = std::string(h) + Utf8(Nick()) + "\n" + std::to_string(best);
+        if (S.rankOld) body += "\n" + std::to_string(S.rankOld);
+        g_rankInflight[b] = true; g_rankSentKey[b] = key;
+        P_Http(REQ_RANKPUT + b, "POST", p, body, false);
+    }
 }
+static void RankChanged(int kind) { g_rankNotify = true; g_rankNotifyKind = kind; g_rankNextTry = 0; }
 static void RankDone(int req, int status, const std::string& body) {
-    if (req == REQ_RANKPUT) {
-        if (status == 200) { int r = atoi(body.c_str()); if (r > 0 && r <= 100) Toast(WF(L"上傳成績：排行榜第 %d 名", r), 3000); }
+    if (req >= REQ_RANKPUT && req < REQ_RANKPUT + 3) {
+        int b = req - REQ_RANKPUT;
+        g_rankInflight[b] = false;
+        if (status == 200) {
+            if (g_rankSentKey[b] == S.rankKey) { S.rankOk |= 1u << b; S.rankOld = 0; g_dirty = true; }
+            int r = atoi(body.c_str());
+            if (g_rankNotify) {
+                g_rankNotify = false;
+                if (g_rankNotifyKind == 2) Toast(std::wstring(L"名字已更新：") + Nick(), 3000);
+                else if (r > 0) Toast(std::wstring(L"成績已上傳：") + (b == 0 ? L"限時榜" : b == 1 ? L"生存榜" : L"分類榜") + WF(L"第 %d 名", r), 3000);
+            }
+            if (g_ov == OV_RANK && b == g_rankBoard) RankFetch();
+        } else {
+            g_rankNextTry = Now() + 60000;   // 一分鐘後自動再試
+            if (g_rankNotify) {
+                g_rankNotify = false;
+                Toast(status <= 0 ? std::wstring(L"排行榜連不上，1 分鐘後自動重試") : WF(L"排行榜上傳失敗（%d），1 分鐘後自動重試", status), 3500);
+            }
+        }
         return;
     }
     if (status != 200) { g_rankStatus = status <= 0 ? L"連不上伺服器" : WF(L"載入失敗（%d）", status); return; }
@@ -1176,19 +1227,22 @@ static void EndRun(bool lost) {
         if (g_score > S.bestTA) { S.bestTA = g_score; g_newBest = true; }
         g_runReward = g_score / 3;
         QuestEvent(Q_TA, g_score);
-        RankSubmit(0, g_score);
+        if (g_newBest) S.rankOk &= ~1u;
+        RankChanged(1);
     } else if (g_mode == GM_SORT) {
         if (g_score > S.bestSort) { S.bestSort = g_score; g_newBest = true; }
         g_runReward = g_score / 3;
         QuestEvent(Q_SORT, g_score);
-        RankSubmit(2, g_score);
+        if (g_newBest) S.rankOk &= ~4u;
+        RankChanged(1);
     } else {
         int sec = (int)(g_runT / 1000);
         if (sec > S.bestSurvSec) { S.bestSurvSec = sec; g_newBest = true; }
         if (g_runPicked > S.bestSurvItems) S.bestSurvItems = g_runPicked;
         g_runReward = g_runPicked / 3 + sec / 5;
         QuestEvent(Q_SURV, sec);
-        RankSubmit(1, sec);
+        if (g_newBest) S.rankOk &= ~2u;
+        RankChanged(1);
     }
     S.money += g_runReward; S.earned += g_runReward;
     QuestEvent(Q_EARN, g_runReward);
@@ -1270,7 +1324,7 @@ static void OnButton(int id) {
     case B_SHOP: g_ov = OV_SHOP; if (g_mode != GM_CASUAL && g_scene == SC_PLAY) g_paused = true; break;
     case B_STATS: g_ov = OV_STATS; break;
     case B_HELP: g_ov = OV_HELP; break;
-    case B_CLOSE: if (g_ov == OV_WHEEL && g_wheelSpinning) break; g_ov = OV_NONE; g_paused = false; break;
+    case B_CLOSE: if (g_ov == OV_WHEEL && g_wheelSpinning) break; if (g_ov == OV_NICK) { g_ov = OV_RANK; break; } g_ov = OV_NONE; g_paused = false; break;
     case B_FULL: P_ToggleFullscreen(); break;
     case B_MENU: g_ov = OV_SETTINGS; if (g_mode != GM_CASUAL && g_scene == SC_PLAY) g_paused = true; break;
     case B_QUESTS: EnsureQuests(); g_ov = OV_QUESTS; break;
@@ -1314,13 +1368,17 @@ static void OnButton(int id) {
     case B_SPIN: WheelSpin(); break;
     case B_RANK: g_ov = OV_RANK; RankFetch(); break;
     case B_RB0: case B_RB1: case B_RB2: g_rankBoard = id - B_RB0; RankFetch(); break;
-    case B_NICK: {
-        S.nickA = rand() % 8; S.nickB = rand() % 8; SaveNow();
-        if (S.bestTA) RankSubmit(0, S.bestTA);
-        if (S.bestSurvSec) RankSubmit(1, S.bestSurvSec);
-        if (S.bestSort) RankSubmit(2, S.bestSort);
-        Toast(std::wstring(L"新名字：") + Nick()); break;
-    }
+    case B_NICK: Nick(); g_pickA = S.nickA; g_pickB = S.nickB; g_ov = OV_NICK; break;
+    case B_NA0: case B_NA1: case B_NA2: case B_NA3: case B_NA4: case B_NA5: case B_NA6: case B_NA7: g_pickA = id - B_NA0; P_Beep(3); break;
+    case B_NB0: case B_NB1: case B_NB2: case B_NB3: case B_NB4: case B_NB5: case B_NB6: case B_NB7: g_pickB = id - B_NB0; P_Beep(3); break;
+    case B_NRAND: g_pickA = rand() % 8; g_pickB = rand() % 8; P_Beep(3); break;
+    case B_NOK:
+        if (g_pickA != S.nickA || g_pickB != S.nickB) {
+            S.nickA = g_pickA; S.nickB = g_pickB; SaveNow();
+            bool any = S.bestTA > 0 || S.bestSurvSec > 0 || S.bestSort > 0;
+            if (any) RankChanged(2); else Toast(std::wstring(L"新名字：") + Nick() + L"（打完一場就會上榜）", 3000);
+        }
+        g_ov = OV_RANK; RankFetch(); break;
     case B_TAB0: case B_TAB1: g_shopTab = id - B_TAB0; break;
     case B_STAB0: case B_STAB1: case B_STAB2: g_statTab = id - B_STAB0; break;
     case B_BTAB0: case B_BTAB1: g_bookTab = id - B_BTAB0; break;
@@ -1487,6 +1545,7 @@ static void Game_Key(int key) {   // 27 = Esc, 'P' = pause, 數字/Backspace/Ent
     }
     if (key == 27) {
         if (g_ov == OV_WHEEL && g_wheelSpinning) return;
+        if (g_ov == OV_NICK) { g_ov = OV_RANK; return; }
         if (g_ov != OV_NONE && g_ov != OV_PAUSE) { g_ov = OV_NONE; return; }
         if (g_scene == SC_PLAY && g_mode != GM_CASUAL) { g_ov = g_ov == OV_PAUSE ? OV_NONE : OV_PAUSE; return; }
         if (P_Fullscreen()) { P_ToggleFullscreen(); return; }
@@ -1545,6 +1604,7 @@ static void Game_Update() {
     float fdt = std::min<u32>(dt, 100) / 1000.f;
     SyncTick();
     GlobalTick();
+    if (g_scene != SC_LOADING) RankTick();
     WheelUpdate();
     { static u32 lastX = 0; if (lastX == 0 || now - lastX > 5000) { lastX = now ? now : 1; g_xmas = LocalTm(time(nullptr))->tm_mon == 11; } }
     if (g_scene == SC_LOADING) { if (now - g_loadT0 >= LOAD_MS) FinishLoading(); return; }
@@ -2429,6 +2489,21 @@ static void RenderRank(Canvas& c) {
     Txt((float)x0 + 8, (float)my, (float)x1 - 50, (float)my + 12, me, 0xcfe8ff, F_SMALL, 1);
     UIButton(c, x1 - 48, my, x1 - 8, my + 12, L"換名字", B_NICK, 0x7a5cd6);
 }
+static void RenderNick(Canvas& c) {
+    int x0 = 10, x1 = LW - 10, y0 = 4, y1 = LH - 4;
+    OverlayFrame(c, x0, y0, x1, y1, L"選一個名字");
+    int bw = 54, gap = 3, bx0 = (LW - bw * 4 - gap * 3) / 2;
+    Txt((float)x0 + 8, (float)y0 + 17, (float)x1 - 8, (float)y0 + 26, L"形容詞", 0xcfe8ff, F_SMALL, 1);
+    for (int i = 0; i < 8; i++) { int bx = bx0 + (i % 4) * (bw + gap), by = y0 + 27 + (i / 4) * 14;
+        UIButton(c, bx, by, bx + bw, by + 12, NICK_A[i], B_NA0 + i, g_pickA == i ? 0xe08a1e : 0x45526a); }
+    Txt((float)x0 + 8, (float)y0 + 55, (float)x1 - 8, (float)y0 + 64, L"動物", 0xcfe8ff, F_SMALL, 1);
+    for (int i = 0; i < 8; i++) { int bx = bx0 + (i % 4) * (bw + gap), by = y0 + 65 + (i / 4) * 14;
+        UIButton(c, bx, by, bx + bw, by + 12, NICK_B[i], B_NB0 + i, g_pickB == i ? 0xe08a1e : 0x45526a); }
+    std::wstring nm = std::wstring(NICK_A[g_pickA]) + NICK_B[g_pickB] + WF(L"#%d", (int)(RankId() % 1000));
+    Txt((float)x0, (float)y0 + 94, (float)x1, (float)y0 + 108, nm, 0xffe25a, F_HUD);
+    UIButton(c, LW / 2 - 66, y1 - 18, LW / 2 - 4, y1 - 5, L"隨機", B_NRAND, 0x7a5cd6);
+    UIButton(c, LW / 2 + 4, y1 - 18, LW / 2 + 66, y1 - 5, L"就用這個", B_NOK, 0x2e9e4f);
+}
 static void RenderDemoEnd(Canvas& c) {
     g_btns.clear(); g_texts.clear();
     BlendR(c, 0, 0, LW, LH, 0x05080f, 0.6f);
@@ -2501,6 +2576,7 @@ static void Game_Render(Canvas& c) {
     case OV_DEMOEND: RenderDemoEnd(c); break;
     case OV_WHEEL: RenderWheel(c); break;
     case OV_RANK: RenderRank(c); break;
+    case OV_NICK: RenderNick(c); break;
     default: break;
     }
     if (P_IsMobile()) RenderCorePopup(c);

@@ -100,5 +100,6 @@ int main(int argc, char** argv) {
     g_ov = OV_STATS; g_statTab = 0; dump("33_stats"); g_statTab = 2; S.ach |= 0x500000u; dump("34_ach2");
     g_ov = OV_BOOK; g_bookTab = 1; g_factPage = 0; dump("35_facts"); g_bookTab = 0;
     g_ov = OV_NONE; CorePopup(std::wstring(L"漂流瓶裡的新知識：") + FACTS[6] + L" +$10"); g_toastUntil = 0; g_now += 100; Game_Update(); dump("36_fact_popup");
+    g_ov = OV_NICK; g_pickA = 2; g_pickB = 5; dump("40_nick");
     return 0;
 }
