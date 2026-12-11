@@ -893,7 +893,8 @@ static void RankTick() {
     Nick();   // 確定名字已經決定好（新存檔第一次會在這裡抽）
     unsigned id = RankId();
     if (S.rankIdLast != id) {   // 第一次、連上或取消同步：換了身分，舊的那筆要刪掉
-        if (S.rankIdLast && S.rankIdLast != id) S.rankOld = S.rankIdLast;
+        unsigned prev = S.rankIdLast ? S.rankIdLast : S.devId;   // 剛升級：以前都是用裝置 ID 上榜
+        if (prev != id) S.rankOld = prev;
         S.rankIdLast = id; S.rankOk = 0; g_dirty = true;
     }
     unsigned key = RankKeyNow();
