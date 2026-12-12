@@ -1,0 +1,30 @@
+{
+  "name": "BeachTrash",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "BeachTrash": {
+        "$className": "Folder",
+        "Audio": { "$path": "src/shared/Audio.luau" },
+        "Game": {
+          "$className": "Folder",
+          "Base": { "$path": "src/game/Base.luau" },
+          "State": { "$path": "src/game/State.luau" },
+          "Logic": { "$path": "src/game/Logic.luau" },
+          "Render": { "$path": "src/game/Render.luau" }
+        }
+      }
+    },
+    "ServerScriptService": {
+      "BeachTrashServer": { "$path": "src/server/BeachTrashServer.server.luau" }
+    },
+    "StarterPlayer": {
+      "StarterPlayerScripts": {
+        "BeachTrashClient": { "$path": "src/client/BeachTrash.client.luau" }
+      }
+    },
+    "HttpService": {
+      "$properties": { "HttpEnabled": true }
+    }
+  }
+}

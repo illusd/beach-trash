@@ -2189,7 +2189,7 @@ static void RenderShop(Canvas& c) {
         for (int k = 0; k < 5; k++) {
             int cx0 = x0 + 6 + k * cw, cx1 = cx0 + cw - 2;
             FillR(c, cx0, y, cx1, y + 50, S.bagSkin == k ? 0x3a4a72 : 0x283458); Frame(c, cx0, y, cx1, y + 50, S.bagSkin == k ? 0xffd23a : 0x0b0f1c);
-            int old = g_bagSkin; g_bagSkin = k; DrawBag(c, (cx0 + cx1) / 2, y + 24, 0.55f, true, false, 0); g_bagSkin = old;
+            int old = g_bagSkin; bool oldX = g_xmas; g_bagSkin = k; g_xmas = false; DrawBag(c, (cx0 + cx1) / 2, y + 24, 0.55f, true, false, 0); g_bagSkin = old; g_xmas = oldX;   // 預覽不戴聖誕帽，免得蓋到上面的字
             Txt((float)cx0, (float)y + 24, (float)cx1, (float)y + 33, SKINS[k].name, 0xffffff, F_SMALL);
             bool own = S.skinsOwned & (1u << k);
             std::wstring lab = S.bagSkin == k ? std::wstring(L"使用中") : own ? std::wstring(L"使用") : P_IsDemo() && k ? std::wstring(L"完整版") : WF(L"$%d", SKINS[k].price);
@@ -2214,7 +2214,7 @@ static void RenderShop(Canvas& c) {
         Frame(c, x0 + 5, y, x1 - 5, y + rh - 2, 0x0b0f1c);
         // 小圖示
         int ix = x0 + 9, iy = y + 1;
-        if (i == 0) DrawBag(c, ix + 7, iy + 16, 0.15f, false, false, 0);
+        if (i == 0) { bool oldX = g_xmas; g_xmas = false; DrawBag(c, ix + 7, iy + 16, 0.15f, false, false, 0); g_xmas = oldX; }
         else if (i == 1) { FillR(c, ix + 6, iy + 1, ix + 8, iy + 13, 0x9aa4ad); FillR(c, ix + 3, iy + 12, ix + 11, iy + 14, 0x9aa4ad); PSet(c, ix + 3, iy + 15, 0x9aa4ad); PSet(c, ix + 10, iy + 15, 0x9aa4ad); }
         else if (i == 2) DrawSpr(c, SP_COIN, ix + 3, iy + 4);
         else if (i == 3) DrawSpr(c, SP_STAR, ix + 4, iy + 5, false, false, 1);
