@@ -775,8 +775,8 @@ function G.AccountDone(req, status, body)
 	end
 end
 
--- ================================================================ 打掃阿姨（掛機用：每 10 分鐘 $5000，自動撿休閒模式沙灘上的垃圾）
-G.AUNTIE_PRICE, G.AUNTIE_SEC, G.AUNTIE_MAX_SEC = 5000, 600, 3600
+-- ================================================================ 打掃阿姨（掛機用：每 1.5 分鐘 $5000，自動撿休閒模式沙灘上的垃圾）
+G.AUNTIE_PRICE, G.AUNTIE_SEC, G.AUNTIE_MAX_SEC = 5000, 90, 3600
 G.aunt = { x = 0, y = 0, on = false, flip = false, moving = false, busyUntil = 0 }
 G.auntAcc = 0
 function G.AuntieOn() return os.time() < G.S.auntieUntil end

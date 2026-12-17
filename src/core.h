@@ -1181,8 +1181,8 @@ static void SyncLink() {
     P_Http(REQ_LINK, "GET", "/api/sync?code=" + g_syncEntry, "", false);
 }
 
-// ================================================================ 打掃阿姨（掛機用：每 10 分鐘 $5000，自動撿休閒模式沙灘上的垃圾）
-static const int AUNTIE_PRICE = 5000, AUNTIE_SEC = 600, AUNTIE_MAX_SEC = 3600;
+// ================================================================ 打掃阿姨（掛機用：每 1.5 分鐘 $5000，自動撿休閒模式沙灘上的垃圾）
+static const int AUNTIE_PRICE = 5000, AUNTIE_SEC = 90, AUNTIE_MAX_SEC = 3600;
 struct Auntie { float x = 0, y = 0; bool on = false, flip = false, moving = false; u32 busyUntil = 0; } g_aunt;
 static double g_auntAcc = 0;
 static bool AuntieOn() { return (long long)time(nullptr) < S.auntieUntil; }
@@ -2415,13 +2415,13 @@ static void RenderShop(Canvas& c) {
         DrawSpr(c, SP_AUNTIE[AuntieOn() ? (int)((Now() / 300) & 1) : 0], (bx0 + bx1) / 2 - 18, by0 + 6, false, false, 3);
         Txt((float)bx0, (float)by1 - 14, (float)bx1, (float)by1 - 3, L"打掃阿姨", 0xffffff, F_SMALL);
         int tx = x0 + 74, tr = x1 - 8, y = y0 + 22;
-        Txt((float)tx, (float)y, (float)tr, (float)y + 12, WF(L"每 10 分鐘 $%d", AUNTIE_PRICE), 0xffe25a, F_HUD, 1); y += 15;
+        Txt((float)tx, (float)y, (float)tr, (float)y + 12, WF(L"每 1.5 分鐘 $%d", AUNTIE_PRICE), 0xffe25a, F_HUD, 1); y += 15;
         const wchar_t* lines[5] = { L"掛機（AFK）時幫你自動撿沙灘上的垃圾", L"撿到的垃圾直接換成錢，不用垃圾袋", L"價值提升和黃金時刻也有加成",
                                     L"只在休閒模式的沙灘工作", L"可以連續請，最多先請 1 小時" };
         for (int i = 0; i < 5; i++) { Txt((float)tx, (float)y, (float)tr, (float)y + 10, lines[i], 0xcfe8ff, F_SMALL, 1); y += 10; }
         int left = AuntieLeft();
         Txt((float)tx, (float)y + 2, (float)tr, (float)y + 13, left > 0 ? L"工作中，還剩 " + MinSec(left) : std::wstring(L"目前沒有請阿姨"), left > 0 ? 0x9fffb0 : 0x8a96b0, F_SMALL, 1);
-        UIButton(c, tx, y + 16, tr, y + 32, left > 0 ? WF(L"再多請 10 分鐘　$%d", AUNTIE_PRICE) : WF(L"請阿姨 10 分鐘　$%d", AUNTIE_PRICE), B_AUNTIE, 0x2e9e4f,
+        UIButton(c, tx, y + 16, tr, y + 32, left > 0 ? WF(L"再多請 1.5 分鐘　$%d", AUNTIE_PRICE) : WF(L"請阿姨 1.5 分鐘　$%d", AUNTIE_PRICE), B_AUNTIE, 0x2e9e4f,
                  S.money >= AUNTIE_PRICE && left + AUNTIE_SEC <= AUNTIE_MAX_SEC, F_SMALL);
         return;
     }

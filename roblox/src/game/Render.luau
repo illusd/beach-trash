@@ -572,13 +572,13 @@ local function RenderShop(c)
 		DrawSpr(c, G.SP_AUNTIE[on and idiv(G.Now(), 300) % 2 or 0], idiv(bx0 + bx1, 2) - 18, by0 + 6, false, false, 3)
 		Txt(bx0, by1 - 14, bx1, by1 - 3, "打掃阿姨", 0xffffff, F_SMALL)
 		local tx, tr2, y = x0 + 74, x1 - 8, y0 + 22
-		Txt(tx, y, tr2, y + 12, WF("每 10 分鐘 $%d", G.AUNTIE_PRICE), 0xffe25a, F_HUD, 1); y = y + 15
+		Txt(tx, y, tr2, y + 12, WF("每 1.5 分鐘 $%d", G.AUNTIE_PRICE), 0xffe25a, F_HUD, 1); y = y + 15
 		for _, l in ipairs({ "掛機（AFK）時幫你自動撿沙灘上的垃圾", "撿到的垃圾直接換成錢，不用垃圾袋", "價值提升和黃金時刻也有加成", "只在休閒模式的沙灘工作", "可以連續請，最多先請 1 小時" }) do
 			Txt(tx, y, tr2, y + 10, l, 0xcfe8ff, F_SMALL, 1); y = y + 10
 		end
 		local left = G.AuntieLeft()
 		Txt(tx, y + 2, tr2, y + 13, left > 0 and ("工作中，還剩 " .. G.MinSec(left)) or "目前沒有請阿姨", left > 0 and 0x9fffb0 or 0x8a96b0, F_SMALL, 1)
-		UIButton(c, tx, y + 16, tr2, y + 32, left > 0 and WF("再多請 10 分鐘　$%d", G.AUNTIE_PRICE) or WF("請阿姨 10 分鐘　$%d", G.AUNTIE_PRICE), G.B_AUNTIE, 0x2e9e4f,
+		UIButton(c, tx, y + 16, tr2, y + 32, left > 0 and WF("再多請 1.5 分鐘　$%d", G.AUNTIE_PRICE) or WF("請阿姨 1.5 分鐘　$%d", G.AUNTIE_PRICE), G.B_AUNTIE, 0x2e9e4f,
 			S.money >= G.AUNTIE_PRICE and left + G.AUNTIE_SEC <= G.AUNTIE_MAX_SEC, F_SMALL)
 		return
 	end
