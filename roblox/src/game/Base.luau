@@ -344,6 +344,10 @@ G.SP_TURTLE = { [0] = Spr(S_TURTLE_A, { h = 0x8fd48a, f = 0x8fd48a, t = 0x8fd48a
 G.SP_DOLPHIN = Spr(S_DOLPHIN, { d = 0x55606e, b = 0x8a97a6, l = 0xeef3f7, W = 0x0b0f1c })
 G.SP_BARREL = Spr(S_BARREL, { o = 0x0e1a2e, B = 0x2f5fa8, b = 0x1f4078, Y = 0xffd23a })
 G.SP_GIFT = Spr(S_GIFT, { o = 0x5a0f0f, R = 0xd62828, Y = 0xffd23a })
+-- 打掃阿姨（12x16，兩張走路圖）
+local S_AUNTIE_A = { "....hh......", "...hHhh.....", "..hhhhhh....", "..hsssss....", "..hskssk....", "...ssmss....", "....ss......", "..rraaarr..b", ".rraaAaarr.b", ".s.aaAaa.ssb", "...aaAaa...b", "...aaaaa...b", "...pp.pp...b", "...pp.pp..yy", "...ff.ff.yyy", ".........YyY" }
+local S_AUNTIE_B = { "....hh......", "...hHhh.....", "..hhhhhh....", "..hsssss....", "..hskssk....", "...ssmss....", "....ss......", "..rraaarr...", ".rraaAaarr..", ".s.aaAaa.s..", "...aaAaa..sb", "...aaaaa..b.", "...pp..pp.b.", "..pp...ppb..", "..ff....yyy.", "........YyY." }
+G.SP_AUNTIE = { [0] = Spr(S_AUNTIE_A, { h = 0x5a3d2b, H = 0x8a6450, s = 0xf0c09a, k = 0x221a14, m = 0xc0604a, r = 0xd8506e, a = 0xf6f2e8, A = 0xd2cbbb, p = 0x3c4f7a, f = 0x2a2420, b = 0x9a6a35, y = 0xe8c35a, Y = 0xb8902a }), Spr(S_AUNTIE_B, { h = 0x5a3d2b, H = 0x8a6450, s = 0xf0c09a, k = 0x221a14, m = 0xc0604a, r = 0xd8506e, a = 0xf6f2e8, A = 0xd2cbbb, p = 0x3c4f7a, f = 0x2a2420, b = 0x9a6a35, y = 0xe8c35a, Y = 0xb8902a }) }
 G.SP_CHEST = Spr(S_CHEST, { o = 0x4a2a10, B = 0xa0612b, b = 0xc98a4a, Y = 0xffd23a })
 
 -- ================================================================ 垃圾袋 / 回收桶

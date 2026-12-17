@@ -870,8 +870,8 @@ static unsigned RankId() {
 }
 static std::wstring FromUtf8(const std::string& s);
 static std::wstring Nick() {
-    if (!S.nickName.empty()) return FromUtf8(S.nickName) + WF(L"#%d", (int)(RankId() % 1000));
     if (S.nickA < 0 || S.nickA > 7 || S.nickB < 0 || S.nickB > 7) { S.nickA = (int)(S.devId % 8); S.nickB = (int)((S.devId / 8) % 8); }
+    if (!S.nickName.empty()) return FromUtf8(S.nickName) + WF(L"#%d", (int)(RankId() % 1000));
     return std::wstring(NICK_A[S.nickA]) + NICK_B[S.nickB] + WF(L"#%d", (int)(RankId() % 1000));
 }
 static std::string Utf8(const std::wstring& w) {
@@ -2402,9 +2402,10 @@ static void OverlayFrame(Canvas& c, int x0, int y0, int x1, int y1, const std::w
 }
 static void RenderShop(Canvas& c) {
     int x0 = 14, x1 = LW - 14, y0 = 3, y1 = LH - 3;
-    OverlayFrame(c, x0, y0, x1, y1, L"商店");
-    DrawSpr(c, SP_COIN, x0 + 8, y0 + 7);
-    Txt((float)x0 + 18, (float)y0 + 3, (float)x0 + 80, (float)y0 + 17, WF(L"$ %d", S.money), 0xffe25a, F_HUD, 1);
+    OverlayFrame(c, x0, y0, x1, y1, L"");   // 標題放左邊，中間留給分頁按鈕
+    Txt((float)x0 + 8, (float)y0 + 3, (float)x0 + 42, (float)y0 + 17, L"商店", 0xffe25a, F_BIG, 1);
+    DrawSpr(c, SP_COIN, x0 + 45, y0 + 7);
+    Txt((float)x0 + 55, (float)y0 + 3, (float)x1 - 130, (float)y0 + 17, WF(L"$ %d", S.money), 0xffe25a, F_HUD, 1);
     UIButton(c, x1 - 128, y0 + 4, x1 - 94, y0 + 16, L"升級", B_TAB0, g_shopTab == 0 ? 0xe08a1e : 0x45526a);
     UIButton(c, x1 - 92, y0 + 4, x1 - 58, y0 + 16, L"外觀", B_TAB1, g_shopTab == 1 ? 0xe08a1e : 0x45526a);
     UIButton(c, x1 - 56, y0 + 4, x1 - 22, y0 + 16, L"阿姨", B_TAB2, g_shopTab == 2 ? 0xe08a1e : 0x45526a);

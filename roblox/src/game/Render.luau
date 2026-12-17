@@ -118,6 +118,13 @@ local function DrawTrashLayer(c, frame)
 		for x = 1, 10 do Blend(c, tr(cr.x) + x, tr(cr.y) + 7, 0x6b4a1e, 0.3) end
 		DrawSpr(c, G.SP_CRAB[band(idiv(frame, cr.flee and 2 or 5), 1)], tr(cr.x), tr(cr.y))
 	end
+	local a = G.aunt
+	if a.on and G.AuntieOn() and G.mode == G.GM_CASUAL and (G.scene == G.SC_PLAY or G.scene == G.SC_TITLE) then
+		local ax, ay = tr(a.x), tr(a.y)
+		for x = -4, 4 do Blend(c, ax + x, ay, 0x6b4a1e, 0.35) end
+		local fr = now < a.busyUntil and 1 or (a.moving and idiv(now, 160) % 2 or 0)
+		DrawSpr(c, G.SP_AUNTIE[fr], ax - 6, ay - 16, false, a.flip)
+	end
 end
 G.DrawTrashLayer = DrawTrashLayer
 
@@ -413,6 +420,7 @@ local function RenderPlay(c, t, frame)
 		if now < G.goldenUntil then banner(WF("黃金時刻 x2　%d 秒", floor((G.goldenUntil - now) / 1000) + 1), 0xb8860b, 0xd4a017) end
 		if now < G.stormUntil then banner(WF("暴風雨 漂流 x2　%d 秒", floor((G.stormUntil - now) / 1000) + 1), 0x34507a, 0x4a6a9a) end
 		if now < G.feverUntil then banner(WF("狂熱時間 x2　%d 秒", floor((G.feverUntil - now) / 1000) + 1), 0xb03a3a, 0xe0603a) end
+		if G.AuntieOn() then banner("打掃阿姨工作中　" .. G.MinSec(G.AuntieLeft()), 0x7a3f8a, 0x9a55aa) end
 		if G.turtle.on then
 			banner(G.turtle.stuckMs > 0 and WF("小海龜被擋住了！%d 秒", tr(12 - G.turtle.stuckMs / 1000)) or "小海龜回家中", 0x2e7d32, 0x3f9f45)
 		end
@@ -550,11 +558,30 @@ end
 local function RenderShop(c)
 	local S = G.S
 	local x0, x1, y0, y1 = 14, LW - 14, 3, LH - 3
-	OverlayFrame(c, x0, y0, x1, y1, "商店")
-	DrawSpr(c, G.SP_COIN, x0 + 8, y0 + 7)
-	Txt(x0 + 18, y0 + 3, x0 + 80, y0 + 17, WF("$ %d", S.money), 0xffe25a, F_HUD, 1)
-	UIButton(c, x1 - 92, y0 + 4, x1 - 58, y0 + 16, "升級", G.B_TAB0, G.shopTab == 0 and 0xe08a1e or 0x45526a)
-	UIButton(c, x1 - 56, y0 + 4, x1 - 22, y0 + 16, "外觀", G.B_TAB1, G.shopTab == 1 and 0xe08a1e or 0x45526a)
+	OverlayFrame(c, x0, y0, x1, y1, "")   -- 標題放左邊，中間留給分頁按鈕
+	Txt(x0 + 8, y0 + 3, x0 + 42, y0 + 17, "商店", 0xffe25a, F_BIG, 1)
+	DrawSpr(c, G.SP_COIN, x0 + 45, y0 + 7)
+	Txt(x0 + 55, y0 + 3, x1 - 130, y0 + 17, WF("$ %d", S.money), 0xffe25a, F_HUD, 1)
+	UIButton(c, x1 - 128, y0 + 4, x1 - 94, y0 + 16, "升級", G.B_TAB0, G.shopTab == 0 and 0xe08a1e or 0x45526a)
+	UIButton(c, x1 - 92, y0 + 4, x1 - 58, y0 + 16, "外觀", G.B_TAB1, G.shopTab == 1 and 0xe08a1e or 0x45526a)
+	UIButton(c, x1 - 56, y0 + 4, x1 - 22, y0 + 16, "阿姨", G.B_TAB2, G.shopTab == 2 and 0xe08a1e or 0x45526a)
+	if G.shopTab == 2 then
+		local on = G.AuntieOn()
+		local bx0, by0, bx1, by1 = x0 + 8, y0 + 22, x0 + 66, y0 + 94
+		FillR(c, bx0, by0, bx1, by1, 0x283458); Frame(c, bx0, by0, bx1, by1, on and 0xffd23a or 0x0b0f1c)
+		DrawSpr(c, G.SP_AUNTIE[on and idiv(G.Now(), 300) % 2 or 0], idiv(bx0 + bx1, 2) - 18, by0 + 6, false, false, 3)
+		Txt(bx0, by1 - 14, bx1, by1 - 3, "打掃阿姨", 0xffffff, F_SMALL)
+		local tx, tr2, y = x0 + 74, x1 - 8, y0 + 22
+		Txt(tx, y, tr2, y + 12, WF("每 10 分鐘 $%d", G.AUNTIE_PRICE), 0xffe25a, F_HUD, 1); y = y + 15
+		for _, l in ipairs({ "掛機（AFK）時幫你自動撿沙灘上的垃圾", "撿到的垃圾直接換成錢，不用垃圾袋", "價值提升和黃金時刻也有加成", "只在休閒模式的沙灘工作", "可以連續請，最多先請 1 小時" }) do
+			Txt(tx, y, tr2, y + 10, l, 0xcfe8ff, F_SMALL, 1); y = y + 10
+		end
+		local left = G.AuntieLeft()
+		Txt(tx, y + 2, tr2, y + 13, left > 0 and ("工作中，還剩 " .. G.MinSec(left)) or "目前沒有請阿姨", left > 0 and 0x9fffb0 or 0x8a96b0, F_SMALL, 1)
+		UIButton(c, tx, y + 16, tr2, y + 32, left > 0 and WF("再多請 10 分鐘　$%d", G.AUNTIE_PRICE) or WF("請阿姨 10 分鐘　$%d", G.AUNTIE_PRICE), G.B_AUNTIE, 0x2e9e4f,
+			S.money >= G.AUNTIE_PRICE and left + G.AUNTIE_SEC <= G.AUNTIE_MAX_SEC, F_SMALL)
+		return
+	end
 	if G.shopTab == 1 then
 		local y = y0 + 21
 		Txt(x0 + 8, y, x1 - 8, y + 10, "袋子顏色（黃金袋子：丟袋收入 +5%）", 0xffffff, F_SMALL, 1)
@@ -786,51 +813,58 @@ local function RenderSettings(c)
 	end
 	y = y + 37
 	local bw2 = idiv(x1 - x0 - 15, 2)
-	UIButton(c, x0 + 6, y, x0 + 6 + bw2, y + 14, S.syncCode == "" and "雲端同步（未設定）" or "雲端同步（已連結）", G.B_SYNC, 0x1e9aa8)
+	UIButton(c, x0 + 6, y, x0 + 6 + bw2, y + 14, S.acct == "" and "帳號：未登入" or ("帳號：" .. S.acct), G.B_SYNC, 0x1e9aa8)
 end
 
+-- 自己取名字：Roblox 版用 Roblox 的文字框打字（中文也可以），位置在 G.textBoxRect
+G.textBoxRect = nil
+local function RenderForm(c)
+	local x0, x1, y0, y1 = 30, LW - 30, 14, LH - 14
+	OverlayFrame(c, x0, y0, x1, y1, "自己取名字")
+	local fy, bx0, bx1 = y0 + 24, x0 + 40, x1 - 10
+	Txt(x0 + 8, fy, bx0 - 2, fy + 14, "名字", 0xcfe8ff, F_SMALL, 1)
+	FillR(c, bx0, fy, bx1, fy + 14, 0x0b1220); Frame(c, bx0, fy, bx1, fy + 14, 0xffd23a)
+	G.textBoxRect = { bx0 + 2, fy + 1, bx1 - 2, fy + 13 }
+	local y = fy + 20
+	for _, l in ipairs({ "點上面的框打字：中文、英文、數字都可以", "最多 8 個字，後面會自動加上 #編號", "名字會經過 Roblox 的文字過濾" }) do
+		Txt(x0, y, x1, y + 10, l, 0xb8c8e8, F_SMALL); y = y + 11
+	end
+	UIButton(c, x0 + 10, y1 - 22, x0 + 66, y1 - 7, "返回", G.B_FORM_BACK, 0x45526a, true, F_HUD)
+	UIButton(c, x1 - 66, y1 - 22, x1 - 10, y1 - 7, "確定", G.B_FORM_OK, 0x2e9e4f, not G.syncBusy, F_HUD)
+	if G.syncBusy then Txt(x0 + 66, y1 - 22, x1 - 66, y1 - 7, "檢查中…", 0xffffff, F_SMALL) end
+end
 local KEY_IDS, KEY_LAB
-local function RenderSync(c)
+local function RenderSync(c)   -- 帳號（Roblox 版：輸入電腦／手機／網頁版給的 8 位連結碼）
 	local S = G.S
 	local x0, x1, y0, y1 = 20, LW - 20, 4, LH - 4
-	OverlayFrame(c, x0, y0, x1, y1, "雲端同步")
-	if G.syncEntering then
-		if not KEY_IDS then
-			KEY_IDS = { G.B_KEY1, G.B_KEY2, G.B_KEY3, G.B_KEY4, G.B_KEY5, G.B_KEY6, G.B_KEY7, G.B_KEY8, G.B_KEY9, G.B_KEYDEL, G.B_KEY0, G.B_SYNC_OK }
-			KEY_LAB = { "1", "2", "3", "4", "5", "6", "7", "8", "9", "刪除", "0", "確定" }
-		end
-		Txt(x0, y0 + 18, x1, y0 + 27, "輸入另一台裝置上的 12 位同步碼（會改用雲端上的進度）", 0xb8c8e8, F_SMALL)
-		local e = G.syncEntry .. string.rep("_", 12 - #G.syncEntry)
-		FillR(c, x0 + 40, y0 + 29, x1 - 40, y0 + 43, 0x0b1220); Frame(c, x0 + 40, y0 + 29, x1 - 40, y0 + 43, 0xffd23a)
-		Txt(x0, y0 + 29, x1, y0 + 43, G.CodeW(e), 0xffe25a, F_BIG)
-		local kw, kh = 30, 15
-		local kx, ky = idiv(LW - kw * 3 - 8, 2), y0 + 47
-		for i = 0, 11 do
-			local bx, by = kx + (i % 3) * (kw + 4), ky + idiv(i, 3) * (kh + 3)
-			local col = i == 9 and 0xb03a3a or (i == 11 and 0x2e9e4f or 0x3a7bd5)
-			UIButton(c, bx, by, bx + kw, by + kh, KEY_LAB[i + 1], KEY_IDS[i + 1], col, i ~= 11 or #G.syncEntry == 12, F_HUD)
-		end
-		UIButton(c, x0 + 8, y1 - 18, x0 + 52, y1 - 5, "返回", G.B_SYNC_BACK, 0x45526a)
-		if G.syncBusy then Txt(x1 - 70, y1 - 18, x1 - 8, y1 - 5, "連線中…", 0xffffff, F_SMALL) end
+	OverlayFrame(c, x0, y0, x1, y1, "帳號")
+	if S.acct ~= "" then
+		Txt(x0, y0 + 20, x1, y0 + 36, "帳號：" .. S.acct, 0xffe25a, F_BIG)
+		local st = G.syncStatus == "" and "等待同步…" or G.syncStatus
+		if G.syncOkAt ~= 0 and st == "已同步" then st = WF("進度已存到雲端（%d 秒前）", floor((G.Now() - G.syncOkAt) / 1000)) end
+		Txt(x0, y0 + 38, x1, y0 + 48, st, 0x9fffb0, F_SMALL)
+		Txt(x0, y0 + 52, x1, y0 + 62, "電腦、手機、網頁、Roblox 都用這個帳號的進度", 0xb8c8e8, F_SMALL)
+		UIButton(c, x0 + 30, y0 + 68, x1 - 30, y0 + 82, "立即同步", G.B_SYNC_NOW, 0x2e9e4f, not G.syncBusy, F_SMALL)
+		UIButton(c, x0 + 60, y1 - 20, x1 - 60, y1 - 6, "登出", G.B_ACC_OUT, 0xb03a3a, not G.syncBusy, F_SMALL)
 		return
 	end
-	Txt(x0, y0 + 19, x1, y0 + 28, "電腦、手機、網頁、Roblox 用同一個同步碼，就會共用進度", 0xb8c8e8, F_SMALL)
-	if S.syncCode == "" then
-		Txt(x0, y0 + 36, x1, y0 + 50, "這台裝置還沒有設定同步", 0xffffff, F_HUD)
-		UIButton(c, x0 + 20, y0 + 58, x1 - 20, y0 + 74, "建立同步碼（第一台裝置按這個）", G.B_SYNC_NEW, 0x2e9e4f, not G.syncBusy, F_SMALL)
-		UIButton(c, x0 + 20, y0 + 80, x1 - 20, y0 + 96, "輸入同步碼（其他裝置按這個）", G.B_SYNC_ENTER, 0x3a7bd5, not G.syncBusy, F_SMALL)
-		if G.syncBusy then Txt(x0, y0 + 100, x1, y0 + 110, "連線中…", 0xffffff, F_SMALL) end
-	else
-		Txt(x0, y0 + 30, x1, y0 + 39, "你的同步碼", 0xb8c8e8, F_SMALL)
-		FillR(c, x0 + 30, y0 + 40, x1 - 30, y0 + 58, 0x0b1220); Frame(c, x0 + 30, y0 + 40, x1 - 30, y0 + 58, 0xffd23a)
-		Txt(x0, y0 + 40, x1, y0 + 58, G.CodeW(S.syncCode), 0xffe25a, F_BIG)
-		local st = G.syncStatus == "" and "等待同步…" or G.syncStatus
-		if G.syncOkAt ~= 0 and st == "已同步" then st = WF("已同步（%d 秒前）", floor((G.Now() - G.syncOkAt) / 1000)) end
-		Txt(x0, y0 + 61, x1, y0 + 71, st, 0x9fffb0, F_SMALL)
-		UIButton(c, x0 + 20, y0 + 76, x1 - 20, y0 + 91, "立即同步", G.B_SYNC_NOW, 0x2e9e4f, not G.syncBusy, F_SMALL)
-		UIButton(c, x0 + 20, y0 + 95, x1 - 20, y0 + 110, "解除這台裝置的同步", G.B_SYNC_OFF, 0xb03a3a, true, F_SMALL)
-		Txt(x0, y0 + 113, x1, y0 + 124, "不要把同步碼給別人，拿到的人可以改你的進度", 0x8a96b0, F_SMALL)
+	if not KEY_IDS then
+		KEY_IDS = { G.B_KEY1, G.B_KEY2, G.B_KEY3, G.B_KEY4, G.B_KEY5, G.B_KEY6, G.B_KEY7, G.B_KEY8, G.B_KEY9, G.B_KEYDEL, G.B_KEY0, G.B_ACC_REDEEM }
+		KEY_LAB = { "1", "2", "3", "4", "5", "6", "7", "8", "9", "刪除", "0", "登入" }
 	end
+	Txt(x0, y0 + 17, x1, y0 + 26, "在電腦／手機／網頁版登入帳號，按「連結 Roblox」", 0xffffff, F_SMALL)
+	Txt(x0, y0 + 26, x1, y0 + 35, "把拿到的 8 位連結碼輸入這裡，就會用同一份進度", 0xb8c8e8, F_SMALL)
+	local e = G.syncEntry .. string.rep("_", 8 - #G.syncEntry)
+	FillR(c, x0 + 56, y0 + 37, x1 - 56, y0 + 51, 0x0b1220); Frame(c, x0 + 56, y0 + 37, x1 - 56, y0 + 51, 0xffd23a)
+	Txt(x0, y0 + 37, x1, y0 + 51, G.CodeW(e), 0xffe25a, F_BIG)
+	local kw, kh = 30, 14
+	local kx, ky = idiv(LW - kw * 3 - 8, 2), y0 + 55
+	for i = 0, 11 do
+		local bx, by = kx + (i % 3) * (kw + 4), ky + idiv(i, 3) * (kh + 3)
+		local col = i == 9 and 0xb03a3a or (i == 11 and 0x2e9e4f or 0x3a7bd5)
+		UIButton(c, bx, by, bx + kw, by + kh, KEY_LAB[i + 1], KEY_IDS[i + 1], col, i ~= 11 or (#G.syncEntry == 8 and not G.syncBusy), F_HUD)
+	end
+	if G.syncBusy then Txt(x0, y1 - 14, x1, y1 - 4, "連線中…", 0xffffff, F_SMALL) end
 end
 local function RenderWheel(c)
 	local x0, x1, y0, y1 = 40, LW - 40, 4, LH - 4
@@ -897,6 +931,7 @@ local function RenderRank(c)
 	UIButton(c, x1 - 48, my, x1 - 8, my + 12, "換名字", G.B_NICK, 0x7a5cd6)
 end
 local function RenderNick(c)
+	if G.form == G.FORM_NAME then RenderForm(c); return end
 	local x0, x1, y0, y1 = 10, LW - 10, 4, LH - 4
 	OverlayFrame(c, x0, y0, x1, y1, "選一個名字")
 	local bw, gap = 54, 3
@@ -913,8 +948,9 @@ local function RenderNick(c)
 	end
 	local nm = G.NICK_A[G.pickA] .. G.NICK_B[G.pickB] .. WF("#%d", G.RankId() % 1000)
 	Txt(x0, y0 + 94, x1, y0 + 108, nm, 0xffe25a, F_HUD)
-	UIButton(c, idiv(LW, 2) - 66, y1 - 18, idiv(LW, 2) - 4, y1 - 5, "隨機", G.B_NRAND, 0x7a5cd6)
-	UIButton(c, idiv(LW, 2) + 4, y1 - 18, idiv(LW, 2) + 66, y1 - 5, "就用這個", G.B_NOK, 0x2e9e4f)
+	UIButton(c, idiv(LW, 2) - 98, y1 - 18, idiv(LW, 2) - 36, y1 - 5, "隨機", G.B_NRAND, 0x7a5cd6)
+	UIButton(c, idiv(LW, 2) - 31, y1 - 18, idiv(LW, 2) + 31, y1 - 5, "自己取名字", G.B_NCUSTOM, 0xe08a1e)
+	UIButton(c, idiv(LW, 2) + 36, y1 - 18, idiv(LW, 2) + 98, y1 - 5, "就用這個", G.B_NOK, 0x2e9e4f)
 end
 
 -- 手機版（Roblox 版也是）沒有獨立的彈出視窗，在遊戲畫面上方顯示
@@ -971,6 +1007,7 @@ end
 
 function G.Game_Render(c)
 	table.clear(G.texts); table.clear(G.btns)
+	G.textBoxRect = nil
 	local now = G.Now()
 	local t = (now - G.t0) / 1000
 	local frame = tr(t * 25)

@@ -40,6 +40,7 @@ function G.NewSave()
 		rankOk = 0, rankKey = 0, rankIdLast = 0, rankOld = 0,
 		dolphins = 0, stars = 0, barrels = 0, gifts = 0, globalPend = 0, facts = 0,
 		wheelDay = 0, turtles = 0, chests = 0, bestSort = 0, fevers = 0, nickA = -1, nickB = -1, bagSkin = 0, skinsOwned = 1,
+		acct = "", nickName = "", auntieUntil = 0,   -- 帳號名稱、自己取的名字、打掃阿姨做到幾點（秒）
 	}
 end
 G.S = G.NewSave()
@@ -62,8 +63,11 @@ do
 		"B_SKIN0", "B_SKIN1", "B_SKIN2", "B_SKIN3", "B_SKIN4",
 		"B_NA0", "B_NA1", "B_NA2", "B_NA3", "B_NA4", "B_NA5", "B_NA6", "B_NA7", "B_NB0", "B_NB1", "B_NB2", "B_NB3", "B_NB4", "B_NB5", "B_NB6", "B_NB7", "B_NRAND", "B_NOK",
 		"B_DL", "B_KEY0", "B_KEY1", "B_KEY2", "B_KEY3", "B_KEY4", "B_KEY5", "B_KEY6", "B_KEY7", "B_KEY8", "B_KEY9", "B_KEYDEL",
+		"B_ACC_LOGIN", "B_ACC_REG", "B_ACC_OUT", "B_ACC_PIN", "B_ACC_REDEEM", "B_FORM_OK", "B_FORM_BACK", "B_FORM_TAB", "B_FORM_SHIFT", "B_FORM_DEL", "B_FORM_F0", "B_FORM_F1",
+		"B_NCUSTOM", "B_TAB2", "B_AUNTIE",
 	}
 	for i, n in ipairs(names) do G[n] = i end
+	G.B_CH0 = 400
 end
 
 G.scene = G.SC_LOADING
@@ -192,6 +196,7 @@ local SAVE_KEYS = {
 	{ "wheelDay", "wheelDay" }, { "turtles", "turtles" }, { "chests", "chests" }, { "bestSort", "bestSort" }, { "fevers", "fevers" },
 	{ "nickA", "nickA" }, { "nickB", "nickB" }, { "bagSkin", "bagSkin" }, { "skinsOwned", "skinsOwned" },
 }
+local KEY_AUNTIE = { "auntie", "auntieUntil" }
 local BOOL_FIELDS = { hasBag = true, autoCasual = true, mute = true, musicOff = true, themeAuto = true }
 
 function G.Serialize()
@@ -204,6 +209,9 @@ function G.Serialize()
 		table.insert(out, kv[1] .. "=" .. string.format("%d", tr(v)) .. "\n")
 	end
 	table.insert(out, "sync=" .. S.syncCode .. "\n")
+	table.insert(out, "acct=" .. S.acct .. "\n")
+	table.insert(out, "nick=" .. S.nickName .. "\n")
+	table.insert(out, string.format("auntie=%d\n", tr(S.auntieUntil)))
 	for i = 0, 2 do table.insert(out, string.format("q%d=%d,%d\n", i, S.qType[i], S.qProg[i])) end
 	local f = {}
 	for i = 0, G.NT - 1 do table.insert(f, S.found[i] .. ",") end
@@ -222,6 +230,7 @@ function G.SaveNow() G.P_SaveFile(G.Serialize()); G.dirty = false; G.syncDirtyFl
 
 local KEY_FIELD = {}
 for _, kv in ipairs(SAVE_KEYS) do KEY_FIELD[kv[1]] = kv[2] end
+KEY_FIELD.auntie = "auntieUntil"
 
 function G.Deserialize(data)
 	if data == nil or data == "" then return false end
@@ -239,6 +248,10 @@ function G.Deserialize(data)
 				local i = tonumber(string.sub(k, 2, 2))
 				local a, b = string.match(v, "^(-?%d+),(-?%d+)")
 				if a then S.qType[i] = tonumber(a); S.qProg[i] = tonumber(b) end
+			elseif k == "acct" then
+				S.acct = string.sub(string.gsub(string.lower(v), "[^a-z0-9_]", ""), 1, 16)
+			elseif k == "nick" then
+				S.nickName = (#v <= 40) and v or ""
 			elseif k == "sync" then
 				local c = string.gsub(v, "%D", "")
 				S.syncCode = (#c == 12) and c or ""
@@ -434,7 +447,7 @@ function G.ApplyRemote(data)
 	local S = G.S
 	S.winx = keep.winx; S.winy = keep.winy; S.sizeLevel = keep.sizeLevel; S.zmode = keep.zmode
 	S.mute = keep.mute; S.musicOff = keep.musicOff; S.autoCasual = keep.autoCasual
-	S.syncCode = keep.syncCode; S.devId = keep.devId; S.syncSeen = keep.syncSeen
+	S.syncCode = keep.syncCode; S.devId = keep.devId; S.syncSeen = keep.syncSeen; S.acct = keep.acct
 	S.rankIdLast = keep.rankIdLast; S.rankOld = keep.rankOld
 	if G.scene == G.SC_PLAY and G.mode ~= G.GM_CASUAL then G.casualBackup = G.trash; G.trash = keepTrash end
 	if not G.customBg then G.GenBeach(S.theme) end
@@ -467,6 +480,7 @@ end
 function G.Nick()
 	local S = G.S
 	if S.nickA < 0 or S.nickA > 7 or S.nickB < 0 or S.nickB > 7 then S.nickA = S.devId % 8; S.nickB = floor(S.devId / 8) % 8 end
+	if S.nickName ~= "" then return S.nickName .. WF("#%d", G.RankId() % 1000) end
 	return G.NICK_A[S.nickA] .. G.NICK_B[S.nickB] .. WF("#%d", G.RankId() % 1000)
 end
 
@@ -477,7 +491,12 @@ function G.RankFetch()
 	G.P_Http(G.REQ_RANKGET, "GET", string.format("/api/rank?board=%s&dev=%d", G.RANK_KEY[G.rankBoard], G.RankId()), "", false)
 end
 function G.RankBest(b) local S = G.S; return b == 0 and S.bestTA or (b == 1 and S.bestSurvSec or S.bestSort) end
-function G.RankKeyNow() return u32(mul32(G.RankId(), 131) + (G.S.nickA * 8 + G.S.nickB) + 1) end
+function G.RankKeyNow()
+	local h = 2166136261
+	local n = G.S.nickName
+	for i = 1, #n do h = bxor(h, string.byte(n, i)); h = mul32(h, 16777619) end
+	return u32(mul32(G.RankId(), 131) + (G.S.nickA * 8 + G.S.nickB) + 1 + mul32(h, 7))
+end
 G.rankInflight, G.rankSentKey, G.rankNextTry = { [0] = false, false, false }, { [0] = 0, 0, 0 }, 0
 G.rankNotify, G.rankNotifyKind = false, 0
 function G.RankTick()
@@ -587,10 +606,11 @@ function G.Game_HttpDone(req, status, body)
 	local S = G.S
 	if req >= G.REQ_GLOBGET then G.GlobalDone(req, status, body); return end
 	if req >= G.REQ_RANKGET then G.RankDone(req, status, body); return end
+	if req >= G.REQ_ACC_REG and req <= G.REQ_ACC_REDEEM then G.AccountDone(req, status, body); return end
 	G.syncBusy = false
 	local now = G.Now()
 	if status <= 0 then
-		G.syncStatus = "連不上伺服器，稍後會再試"; G.nextSync = now + 60000
+		G.syncStatus = "連不上伺服器，稍後會再試"; G.nextSync = now + 60000; G.linkAcct = false
 		if req == G.REQ_LINK or req == G.REQ_CREATE then G.Toast("連不上伺服器，請檢查網路") end
 		return
 	end
@@ -632,11 +652,18 @@ function G.Game_HttpDone(req, status, body)
 		if ok then
 			G.S.syncCode = G.pendingCode; G.S.syncSeen = upd
 			G.ApplyRemote(data)
-			G.S.syncCode = G.pendingCode; G.S.syncSeen = upd; G.P_SaveFile(G.Serialize())
-			G.syncEntering = false; G.syncOkAt = now; G.syncStatus = "已同步"; G.nextSync = now + 30000
-			G.Toast("連結成功！已載入雲端上的進度", 3500); G.P_Beep(1)
+			G.S.syncCode = G.pendingCode; G.S.syncSeen = upd
+			if G.linkAcct then G.S.acct = G.pendingAcct end
+			G.P_SaveFile(G.Serialize())
+			G.syncEntering = false; G.syncEntry = ""; G.syncOkAt = now; G.syncStatus = "已同步"; G.nextSync = now + 30000
+			G.Toast(G.linkAcct and ("登入成功！已載入帳號 " .. G.S.acct .. " 的進度") or "連結成功！已載入雲端上的進度", 3500); G.P_Beep(1)
+			G.linkAcct = false
+		elseif status == 404 and G.linkAcct then
+			G.S.syncCode = G.pendingCode; G.S.syncSeen = 0; G.S.acct = G.pendingAcct; G.linkAcct = false
+			G.SaveNow(); G.syncDirty = true; G.SendPush(false)
+			G.Toast("登入成功！帳號 " .. G.S.acct .. " 改用這裡的進度", 3500); G.P_Beep(1)
 		elseif status == 404 then G.Toast("找不到這個同步碼，請再確認"); G.P_Beep(2)
-		else G.Toast(WF("連結失敗（%d）", status)) end
+		else G.Toast(WF("連結失敗（%d）", status)); G.linkAcct = false end
 	end
 end
 function G.SyncTick()
@@ -665,6 +692,143 @@ function G.SyncLink()
 	if G.syncBusy then return end
 	G.pendingCode = G.syncEntry; G.syncBusy = true
 	G.P_Http(G.REQ_LINK, "GET", "/api/sync?code=" .. G.syncEntry, "", false)
+end
+
+-- ================================================================ 帳號（Roblox 版用電腦／手機／網頁版給的 8 位連結碼登入）
+G.REQ_ACC_REG, G.REQ_ACC_LOGIN, G.REQ_ACC_PIN, G.REQ_ACC_REDEEM = 6, 7, 8, 9
+G.FORM_NONE, G.FORM_LOGIN, G.FORM_REG, G.FORM_NAME = 0, 1, 2, 3
+G.form = G.FORM_NONE
+G.fv = { [0] = "", "" }
+G.pendingAcct, G.linkAcct = "", false
+local BAD = { "fuck", "shit", "bitch", "dick", "cunt", "nigg", "porn", "sex", "幹你", "操你", "靠北", "靠杯", "雞掰", "機掰", "屌", "白癡", "白痴", "智障", "去死", "婊", "屄", "他媽", "你媽", "垃圾人" }
+function G.BadName(n)
+	local l = string.lower(n)
+	for _, w in ipairs(BAD) do if string.find(l, w, 1, true) then return true end end
+	return false
+end
+-- 名字只能有中文、英文、數字、底線，最多 8 個字
+function G.CleanName(n)
+	local out, cnt = {}, 0
+	for _, c in utf8.codes(n) do
+		local ok = (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95 or (c >= 0x4E00 and c <= 0x9FFF)
+		if ok and cnt < 8 then table.insert(out, utf8.char(c)); cnt = cnt + 1 end
+	end
+	return table.concat(out)
+end
+function G.FormOpen(f)
+	G.form = f; G.fv[0] = ""; G.fv[1] = ""
+	if f == G.FORM_NAME then G.fv[0] = G.S.nickName end
+end
+function G.NameDone(n)   -- 名字確定（Roblox 版先經過 Roblox 的文字過濾）
+	local S = G.S
+	S.nickName = n; G.form = G.FORM_NONE; G.SaveNow()
+	if S.bestTA > 0 or S.bestSurvSec > 0 or S.bestSort > 0 then G.RankChanged(2)
+	else G.Toast("新名字：" .. G.Nick() .. "（打完一場就會上榜）", 3000) end
+	G.ov = G.OV_RANK; G.RankFetch()
+end
+function G.FormSubmit()
+	if G.form ~= G.FORM_NAME then return end
+	local n = G.CleanName(G.fv[0])
+	if n ~= "" and G.BadName(n) then G.Toast("這個名字不能用，換一個吧"); G.P_Beep(2); return end
+	if n == "" then G.NameDone(""); return end
+	if G.P_FilterName then
+		G.syncBusy = true
+		G.P_FilterName(n, function(ok)
+			G.syncBusy = false
+			if ok then G.NameDone(n) else G.Toast("這個名字不能用，換一個吧"); G.P_Beep(2) end
+		end)
+	else
+		G.NameDone(n)
+	end
+end
+function G.Logout()
+	if G.syncDirty or G.syncDirtyFlag then G.SendPush(false) end
+	local keep = G.S
+	G.S = G.NewSave()
+	local S = G.S
+	S.winx = keep.winx; S.winy = keep.winy; S.sizeLevel = keep.sizeLevel; S.zmode = keep.zmode
+	S.mute = keep.mute; S.musicOff = keep.musicOff; S.autoCasual = keep.autoCasual; S.devId = keep.devId
+	G.trash = {}; G.casualBackup = {}; G.bagSkin = 0
+	for _ = 1, 8 do G.SpawnTrash(true) end
+	if not G.customBg then G.GenBeach(0) end
+	G.syncStatus = ""; G.form = G.FORM_NONE; G.syncEntry = ""
+	G.SaveNow()
+	G.Toast("已登出，進度還保存在帳號裡", 3000)
+end
+function G.AccountRedeem()
+	if #G.syncEntry ~= 8 then G.Toast("連結碼是 8 位數字"); return end
+	if G.syncBusy then return end
+	G.syncBusy = true
+	G.P_Http(G.REQ_ACC_REDEEM, "POST", "/api/account?a=redeem", G.syncEntry, false)
+end
+function G.AccountDone(req, status, body)
+	G.syncBusy = false
+	if status <= 0 then G.Toast("連不上伺服器，請檢查網路"); G.P_Beep(2); return end
+	local b = string.gsub(body, "[\r\n]+$", "")
+	if req == G.REQ_ACC_REDEEM then
+		local user, code = string.match(b, "^([a-z0-9_]+)\n(%d+)$")
+		if status == 200 and user and #code == 12 then
+			G.pendingAcct = user; G.pendingCode = code; G.linkAcct = true; G.syncBusy = true
+			G.P_Http(G.REQ_LINK, "GET", "/api/sync?code=" .. code, "", false)
+		elseif status == 404 then G.Toast("連結碼不對或已經過期，請重新拿一個"); G.P_Beep(2)
+		else G.Toast(WF("連結失敗（%d）", status)) end
+	end
+end
+
+-- ================================================================ 打掃阿姨（掛機用：每 10 分鐘 $5000，自動撿休閒模式沙灘上的垃圾）
+G.AUNTIE_PRICE, G.AUNTIE_SEC, G.AUNTIE_MAX_SEC = 5000, 600, 3600
+G.aunt = { x = 0, y = 0, on = false, flip = false, moving = false, busyUntil = 0 }
+G.auntAcc = 0
+function G.AuntieOn() return os.time() < G.S.auntieUntil end
+function G.AuntieLeft() local l = G.S.auntieUntil - os.time(); return l > 0 and l or 0 end
+function G.MinSec(t) return string.format("%d:%02d", floor(t / 60), t % 60) end
+function G.AuntieHire()
+	local S = G.S
+	local now = os.time()
+	local base = max(now, S.auntieUntil)
+	if base + G.AUNTIE_SEC - now > G.AUNTIE_MAX_SEC then G.Toast("最多一次先請 1 小時"); G.P_Beep(2); return end
+	if S.money < G.AUNTIE_PRICE then G.Toast(WF("錢不夠！需要 $%d", G.AUNTIE_PRICE)); G.P_Beep(2); return end
+	S.money = S.money - G.AUNTIE_PRICE; S.auntieUntil = base + G.AUNTIE_SEC
+	G.P_Beep(1); G.SaveNow()
+	G.Toast("打掃阿姨上工了！她會在休閒模式的沙灘幫你撿垃圾", 3500)
+end
+function G.AuntiePick(t)
+	local S = G.S
+	local d = G.TD[t.type]
+	local w, h = G.SprW(d.spr, t.lying), G.SprH(d.spr, t.lying)
+	local cx, cy = t.x + w / 2, t.y + h / 2
+	G.auntAcc = G.auntAcc + d.value * (G.Now() < G.goldenUntil and 2 or 1) * (1 + 0.1 * S.upValue)
+	local r = floor(G.auntAcc)
+	G.auntAcc = G.auntAcc - r
+	if r > 0 then S.money = S.money + r; S.earned = S.earned + r; G.QuestEvent(G.Q_EARN, r); G.Float(cx, cy - 10, WF("+$%d", r), 0xffe25a, G.F_SMALL) end
+	if t.type == G.T_MSG then S.msgBottles = S.msgBottles + 1 end
+	G.Burst(cx, cy, 0xffffff, 4)
+	S.found[t.type] = S.found[t.type] + 1; S.picked = S.picked + 1; S.globalPend = S.globalPend + 1
+	G.QuestEvent(G.Q_PICK, 1); if d.rare then G.QuestEvent(G.Q_RARE, 1) end
+	G.AddXp(d.xp); G.dirty = true; G.CheckAch()
+end
+function G.AuntieUpdate(fdt)
+	local a = G.aunt
+	if not a.on then a.on = true; a.x = G.CASUAL_MAX_X - 12; a.y = 132 end
+	a.moving = false
+	if G.Now() < a.busyUntil then return end
+	local best, bd, tx, ty = -1, 1e9, 0, 0
+	for i, t in ipairs(G.trash) do   -- 走去最近的垃圾
+		local cx = t.x + G.SprW(G.TD[t.type].spr, t.lying) / 2
+		local cy = t.y + G.SprH(G.TD[t.type].spr, t.lying)
+		local dd = (cx - a.x) * (cx - a.x) + (cy - a.y) * (cy - a.y)
+		if dd < bd then bd = dd; best = i; tx = cx; ty = cy end
+	end
+	if best < 0 then return end
+	local dx, dy = tx - a.x, ty - a.y
+	local dist = math.sqrt(dx * dx + dy * dy)
+	local step = 40 * fdt
+	if dist <= step + 2 then
+		local t = table.remove(G.trash, best)
+		G.AuntiePick(t); a.busyUntil = G.Now() + 400
+		return
+	end
+	a.x = a.x + dx / dist * step; a.y = a.y + dy / dist * step; a.flip = dx < 0; a.moving = true
 end
 
 -- ================================================================ 商店

@@ -19,6 +19,7 @@ local remotes = folder:WaitForChild("Remotes")
 local RF_Load = remotes:WaitForChild("Load")
 local RE_Save = remotes:WaitForChild("Save")
 local RF_Http = remotes:WaitForChild("Http")
+local RF_Filter = remotes:WaitForChild("FilterName")
 
 local floor, max, min = math.floor, math.max, math.min
 local band, rshift, lshift, bor = bit32.band, bit32.rshift, bit32.lshift, bit32.bor
@@ -60,6 +61,14 @@ function G.P_Http(req, method, path, body, _blocking)
 		local ok, status, resp = pcall(function() return RF_Http:InvokeServer(method, path, body or "") end)
 		if not ok then status, resp = 0, "" end
 		G.Game_HttpDone(req, tonumber(status) or 0, resp or "")
+	end)
+end
+
+-- 自己取的名字先給 Roblox 過濾，被改過（有不能用的字）就不接受
+function G.P_FilterName(n, cb)
+	task.spawn(function()
+		local ok, res = pcall(function() return RF_Filter:InvokeServer(n) end)
+		cb(ok and res == true)
 	end)
 end
 
@@ -304,6 +313,40 @@ local function DrawTexts()
 	usedLabels = max(usedLabels, #texts)
 end
 
+-- 取名字用的 Roblox 文字框（支援中文輸入法）
+local nameBox = Instance.new("TextBox")
+nameBox.Name = "NameBox"
+nameBox.BackgroundTransparency = 1
+nameBox.ClearTextOnFocus = false
+nameBox.TextColor3 = Color3.new(1, 1, 1)
+nameBox.PlaceholderText = "點這裡打名字"
+nameBox.PlaceholderColor3 = Color3.fromRGB(140, 150, 176)
+nameBox.Font = FONT_ENUM
+nameBox.TextXAlignment = Enum.TextXAlignment.Left
+nameBox.ZIndex = 10
+nameBox.Visible = false
+nameBox.Text = ""
+nameBox.Parent = back
+local boxShown = false
+nameBox:GetPropertyChangedSignal("Text"):Connect(function()
+	local clean = G.CleanName(nameBox.Text)
+	if clean ~= nameBox.Text then nameBox.Text = clean end
+	G.fv[0] = clean
+end)
+nameBox.FocusLost:Connect(function(enter) if enter then G.FormSubmit() end end)
+local function UpdateNameBox()
+	local r = G.textBoxRect
+	if r then
+		if not boxShown then nameBox.Text = G.fv[0] or ""; boxShown = true end
+		nameBox.Position = UDim2.fromOffset(ox + r[1] * scale, oy + r[2] * scale)
+		nameBox.Size = UDim2.fromOffset((r[3] - r[1]) * scale, (r[4] - r[2]) * scale)
+		nameBox.TextSize = math.max(8, math.round(G.FONT_PX[1] * scale))
+		nameBox.Visible = true
+	elseif boxShown then
+		boxShown = false; nameBox.Visible = false; nameBox:ReleaseFocus()
+	end
+end
+
 local canvas = G.NewCanvas(LW, LH)
 local rgbaCache, rgbaN = {}, 0
 local function Present()
@@ -404,6 +447,7 @@ RunService.RenderStepped:Connect(function(dt)
 	UpdateSides()
 	Present()
 	DrawTexts()
+	UpdateNameBox()
 	local cost = os.clock() - rt0
 	renderCost = renderCost * 0.8 + cost * 0.2
 	if cost > 0.1 then warn(string.format("[BeachTrash] 慢的一幀 %.0f ms（scene %d ov %d）", cost * 1000, G.scene, G.ov)) end

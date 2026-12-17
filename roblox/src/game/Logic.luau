@@ -135,6 +135,7 @@ function G.OnButton(id)
 	elseif id == G.B_HELP then G.ov = G.OV_HELP
 	elseif id == G.B_CLOSE then
 		if G.ov == G.OV_WHEEL and G.wheelSpinning then return end
+		G.form = G.FORM_NONE
 		if G.ov == G.OV_NICK then G.ov = G.OV_RANK; return end
 		G.ov = G.OV_NONE; G.paused = false
 	elseif id == G.B_FULL or id == G.B_FSROW then G.P_ToggleFullscreen()
@@ -162,7 +163,14 @@ function G.OnButton(id)
 	elseif id == G.B_MINI then G.P_Minimize()
 	elseif id == G.B_SYNC then
 		if G.P_IsDemo() then G.ov = G.OV_NONE; G.DemoLocked("雲端同步"); return end
-		G.ov = G.OV_SYNC; G.syncEntering = false; G.syncEntry = ""
+		G.ov = G.OV_SYNC; G.syncEntering = false; G.syncEntry = ""; G.form = G.FORM_NONE
+	elseif id == G.B_ACC_OUT then G.Logout()
+	elseif id == G.B_ACC_REDEEM then G.AccountRedeem()
+	elseif id == G.B_FORM_OK then G.FormSubmit()
+	elseif id == G.B_FORM_BACK then G.form = G.FORM_NONE
+	elseif id == G.B_NCUSTOM then G.FormOpen(G.FORM_NAME)
+	elseif id == G.B_TAB2 then G.shopTab = 2
+	elseif id == G.B_AUNTIE then G.AuntieHire()
 	elseif id == G.B_SYNC_NEW then G.SyncCreate()
 	elseif id == G.B_SYNC_ENTER then G.syncEntering = true; G.syncEntry = ""
 	elseif id == G.B_SYNC_BACK then G.syncEntering = false
@@ -191,8 +199,8 @@ function G.OnButton(id)
 	elseif id >= G.B_NB0 and id <= G.B_NB7 then G.pickB = id - G.B_NB0; G.P_Beep(3)
 	elseif id == G.B_NRAND then G.pickA = rand() % 8; G.pickB = rand() % 8; G.P_Beep(3)
 	elseif id == G.B_NOK then
-		if G.pickA ~= S.nickA or G.pickB ~= S.nickB then
-			S.nickA = G.pickA; S.nickB = G.pickB; G.SaveNow()
+		if G.pickA ~= S.nickA or G.pickB ~= S.nickB or S.nickName ~= "" then
+			S.nickA = G.pickA; S.nickB = G.pickB; S.nickName = ""; G.SaveNow()
 			local any = S.bestTA > 0 or S.bestSurvSec > 0 or S.bestSort > 0
 			if any then G.RankChanged(2) else G.Toast("新名字：" .. G.Nick() .. "（打完一場就會上榜）", 3000) end
 		end
@@ -218,7 +226,7 @@ function G.OnButton(id)
 	elseif id == G.B_TITLE then G.LeaveRunToTitle()
 	elseif id >= G.B_BUY0 and id <= G.B_BUY5 then G.Buy(id - G.B_BUY0)
 	elseif id >= G.B_KEY0 and id <= G.B_KEY9 then
-		if #G.syncEntry < 12 then G.syncEntry = G.syncEntry .. tostring(id - G.B_KEY0) end
+		if #G.syncEntry < 8 then G.syncEntry = G.syncEntry .. tostring(id - G.B_KEY0) end
 	end
 end
 
@@ -372,13 +380,18 @@ end
 -- 8 = Backspace, 13 = Enter, 27 = Esc（Roblox 的 Esc 是系統選單，平台不會送）, 'P' = 暫停
 function G.Game_Key(key)
 	if G.ov == G.OV_DEMOEND then return end
-	if G.ov == G.OV_SYNC and G.syncEntering then
+	if G.form ~= G.FORM_NONE then
+		if key == 27 then G.form = G.FORM_NONE end
+		if key == 13 then G.FormSubmit() end
+		return
+	end
+	if G.ov == G.OV_SYNC and G.S.acct == "" then   -- 輸入 8 位連結碼
 		if key >= 48 and key <= 57 then
-			if #G.syncEntry < 12 then G.syncEntry = G.syncEntry .. string.char(key) end
+			if #G.syncEntry < 8 then G.syncEntry = G.syncEntry .. string.char(key) end
 			return
 		end
 		if key == 8 then if #G.syncEntry > 0 then G.syncEntry = string.sub(G.syncEntry, 1, -2) end return end
-		if key == 13 then G.SyncLink(); return end
+		if key == 13 then G.AccountRedeem(); return end
 	end
 	if key == 27 then
 		if G.ov == G.OV_WHEEL and G.wheelSpinning then return end
@@ -461,6 +474,7 @@ function G.Game_Init(saveData)
 end
 
 local lastX = 0
+local auntWasOn = false
 function G.Game_Update()
 	local S = G.S
 	local now = G.Now()
@@ -483,7 +497,11 @@ function G.Game_Update()
 	if now - G.lastThemeCheck > 30000 or G.lastThemeCheck == 0 then G.lastThemeCheck = now; G.AutoTheme() end
 	G.musicTrack = ((G.scene == G.SC_PLAY or G.scene == G.SC_RESULT) and G.mode ~= G.GM_CASUAL) and 1 or (G.xmas and 3 or (G.themeIdx == 2 and 2 or 0))
 	local frozen = false
-	local casualSim = G.scene == G.SC_PLAY and G.mode == G.GM_CASUAL and G.ov == G.OV_NONE and G.visible
+	local auntOn = G.AuntieOn()
+	if auntWasOn and not auntOn then G.aunt.on = false; G.P_Popup("打掃阿姨下班了！想再請她，到商店的「阿姨」") end
+	auntWasOn = auntOn
+	-- 有請阿姨的話，掛機（停在首頁、開著視窗）也會繼續
+	local casualSim = G.mode == G.GM_CASUAL and ((G.scene == G.SC_PLAY and G.ov == G.OV_NONE and G.visible) or (auntOn and (G.scene == G.SC_PLAY or G.scene == G.SC_TITLE)))
 	if casualSim then
 		local d = min(dt, 1000)
 		G.casualAcc = G.casualAcc + d
@@ -493,6 +511,7 @@ function G.Game_Update()
 			G.casualAcc = G.casualAcc - iv
 			G.SpawnTrash()
 		end
+		if auntOn then G.AuntieUpdate(d / 1000) end
 		G.DriftTrash(d)
 		G.noLossMs = G.noLossMs + d
 		if floor(G.noLossMs / 1000) ~= G.noLossSec then
