@@ -72,6 +72,7 @@ EXPORT("bt_mouse") void bt_mouse(int type, float x, float y) {
 }
 EXPORT("bt_hover_end") void bt_hover_end() { g_mouseIn = false; }
 EXPORT("bt_key") void bt_key(int k) { Game_Key(k); }
+EXPORT("bt_char") void bt_char(int ch) { Game_Char((unsigned)ch); }
 EXPORT("bt_get_bag") void bt_get_bag() { GetBag(); }
 EXPORT("bt_visible") void bt_visible(int v) { g_visible = v != 0; if (!v) { SaveNow(); Game_SyncFlush(); } }
 EXPORT("bt_save") void bt_save() { SaveNow(); }

@@ -693,6 +693,9 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             if (n != S.sizeLevel) { S.sizeLevel = n; ApplyWindowSize(); g_dirty = true; }
         }
         return 0;
+    case WM_CHAR:   // 打字（登入、註冊、自己取名字），中文輸入法也會從這裡進來
+        if (w >= 32 || w == 8 || w == 9 || w == 13) Game_Char((unsigned)w);
+        return 0;
     case WM_KEYDOWN:
         if (w == VK_F11) P_ToggleFullscreen();
         else if (w == VK_ESCAPE) Game_Key(27);

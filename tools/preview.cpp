@@ -101,5 +101,17 @@ int main(int argc, char** argv) {
     g_ov = OV_BOOK; g_bookTab = 1; g_factPage = 0; dump("35_facts"); g_bookTab = 0;
     g_ov = OV_NONE; CorePopup(std::wstring(L"漂流瓶裡的新知識：") + FACTS[6] + L" +$10"); g_toastUntil = 0; g_now += 100; Game_Update(); dump("36_fact_popup");
     g_ov = OV_NICK; g_pickA = 2; g_pickB = 5; dump("40_nick");
+    // 帳號、打字、自己取名字、打掃阿姨
+    g_ov = OV_SYNC; g_form = FORM_NONE; S.acct.clear(); S.syncCode = "731942058816"; dump("50_account");
+    FormOpen(FORM_LOGIN); for (char ch : std::string("beachfan_88")) FormType((unsigned char)ch); FormType(9); for (char ch : std::string("Secret12")) FormType((unsigned char)ch); dump("51_login");
+    FormOpen(FORM_REG); g_fShift = true; dump("52_register");
+    g_form = FORM_NONE; S.acct = "beachfan_88"; g_syncStatus = L"已同步"; g_syncOkAt = g_now - 3000; g_pin = "48213907"; g_pinUntil = g_now + 590000; dump("53_account_in");
+    g_ov = OV_NICK; FormOpen(FORM_NAME); for (wchar_t ch : std::wstring(L"海灘小英雄")) FormType((unsigned)ch); dump("54_custom_name");
+    FormSubmit(); g_ov = OV_RANK; dump("55_rank_custom");
+    g_ov = OV_SHOP; g_shopTab = 2; S.money = 6200; dump("56_shop_auntie");
+    OnButton(B_AUNTIE); dump("57_shop_auntie_on"); g_shopTab = 0;
+    g_ov = OV_NONE; LeaveRunToTitle(); StartCasual(); for (int k = 0; k < 12; k++) SpawnTrash();
+    step(3000); dump("58_auntie_working"); step(6000); dump("59_auntie_more");
+    printf("auntie picked: money=%d picked=%d trash=%d\n", S.money, S.picked, (int)g_trash.size());
     return 0;
 }
