@@ -1,7 +1,7 @@
 --!nonstrict
 --!native
 -- 海灘撿瓶子：從 C++ core.h 移植（第 4 部分：所有畫面）
-local G = require(script.Parent.Logic)
+local G = require(script.Parent.Room)
 local floor, max, min, abs, sin, cos, sqrt, fmod = math.floor, math.max, math.min, math.abs, math.sin, math.cos, math.sqrt, math.fmod
 local band, bxor, rshift, lshift = bit32.band, bit32.bxor, bit32.rshift, bit32.lshift
 local idiv, lround, tr = G.idiv, G.lround, G.tr
@@ -333,6 +333,8 @@ local function RenderTitle(c, t, frame)
 		local wc = (idiv(G.Now(), 400) % 2 == 1) and 0xd4a017 or 0xe08a1e
 		UIButton(c, 3, 16, 58, 28, "今日轉盤！", G.B_WHEEL, wc)
 	end
+	if G.InRoom() then UIButton(c, LW - 58, 16, LW - 3, 28, "回到房間", G.B_ROOM_RETURN, idiv(G.Now(), 500) % 2 == 1 and 0x9a6ce0 or 0x7a5cd6)
+	else UIButton(c, LW - 58, 16, LW - 3, 28, "多人房間", G.B_ROOM, 0x7a5cd6) end
 	local bw = 38
 	local bx = idiv(LW - bw * 6 - 15, 2)
 	G.EnsureQuests()
@@ -814,28 +816,33 @@ local function RenderSettings(c)
 	y = y + 37
 	local bw2 = idiv(x1 - x0 - 15, 2)
 	UIButton(c, x0 + 6, y, x0 + 6 + bw2, y + 14, S.acct == "" and "帳號：未登入" or ("帳號：" .. S.acct), G.B_SYNC, 0x1e9aa8)
+	UIButton(c, x1 - 6 - bw2, y, x1 - 6, y + 14, "兌換碼", G.B_CODE, 0xe08a1e)
 end
 
 -- 自己取名字：Roblox 版用 Roblox 的文字框打字（中文也可以），位置在 G.textBoxRect
 G.textBoxRect = nil
 local function RenderForm(c)
 	local x0, x1, y0, y1 = 30, LW - 30, 14, LH - 14
-	OverlayFrame(c, x0, y0, x1, y1, "自己取名字")
+	local isCode = G.form == G.FORM_CODE
+	OverlayFrame(c, x0, y0, x1, y1, isCode and "兌換碼" or "自己取名字")
 	local fy, bx0, bx1 = y0 + 24, x0 + 40, x1 - 10
-	Txt(x0 + 8, fy, bx0 - 2, fy + 14, "名字", 0xcfe8ff, F_SMALL, 1)
+	Txt(x0 + 8, fy, bx0 - 2, fy + 14, isCode and "兌換碼" or "名字", 0xcfe8ff, F_SMALL, 1)
 	FillR(c, bx0, fy, bx1, fy + 14, 0x0b1220); Frame(c, bx0, fy, bx1, fy + 14, 0xffd23a)
 	G.textBoxRect = { bx0 + 2, fy + 1, bx1 - 2, fy + 13 }
 	local y = fy + 20
-	for _, l in ipairs({ "點上面的框打字：中文、英文、數字都可以", "最多 8 個字，後面會自動加上 #編號", "名字會經過 Roblox 的文字過濾" }) do
+	local lines = isCode and { "點上面的框輸入官方公布的兌換碼", "英文會自動變大寫，每個兌換碼每人只能用一次", G.S.acct == "" and "登入帳號後，獎勵會存進帳號" or "獎勵會存進你的帳號" }
+		or { "點上面的框打字：中文、英文、數字都可以", "最多 8 個字，後面會自動加上 #編號", "名字會經過 Roblox 的文字過濾" }
+	for _, l in ipairs(lines) do
 		Txt(x0, y, x1, y + 10, l, 0xb8c8e8, F_SMALL); y = y + 11
 	end
 	UIButton(c, x0 + 10, y1 - 22, x0 + 66, y1 - 7, "返回", G.B_FORM_BACK, 0x45526a, true, F_HUD)
-	UIButton(c, x1 - 66, y1 - 22, x1 - 10, y1 - 7, "確定", G.B_FORM_OK, 0x2e9e4f, not G.syncBusy, F_HUD)
-	if G.syncBusy then Txt(x0 + 66, y1 - 22, x1 - 66, y1 - 7, "檢查中…", 0xffffff, F_SMALL) end
+	UIButton(c, x1 - 66, y1 - 22, x1 - 10, y1 - 7, isCode and "兌換" or "確定", G.B_FORM_OK, 0x2e9e4f, not G.syncBusy, F_HUD)
+	if G.syncBusy then Txt(x0 + 66, y1 - 22, x1 - 66, y1 - 7, isCode and "兌換中…" or "檢查中…", 0xffffff, F_SMALL) end
 end
 local KEY_IDS, KEY_LAB
 local function RenderSync(c)   -- 帳號（Roblox 版：輸入電腦／手機／網頁版給的 8 位連結碼）
 	local S = G.S
+	if G.form == G.FORM_CODE then RenderForm(c); return end
 	local x0, x1, y0, y1 = 20, LW - 20, 4, LH - 4
 	OverlayFrame(c, x0, y0, x1, y1, "帳號")
 	if S.acct ~= "" then
@@ -1005,6 +1012,129 @@ local function RenderCorePopup(c)
 	end
 end
 
+-- ================================================================ 多人房間（跟 C++ room_render.h 一樣）
+local ROOM_COLS = { 0xffd23a, 0x4fc3f7, 0xff7aa8, 0x7be08a, 0xc79bff, 0xffa14a, 0xffffff, 0x9be8e0 }
+local function RoomCol(id) local h = 0; for i = 1, #id do h = (h * 31 + string.byte(id, i)) % 4294967296 end; return ROOM_COLS[h % 8 + 1] end
+local function RenderRoomLobby(c)
+	local x0, x1, y0, y1 = 20, LW - 20, 6, LH - 6
+	OverlayFrame(c, x0, y0, x1, y1, "多人房間")
+	local y = y0 + 22
+	if G.InRoom() then
+		local n = G.rHost and G.rHost:Online() or 1
+		if not G.rHost then for _ in pairs(G.rCli.others) do n = n + 1 end end
+		Txt(x0, y, x1, y + 14, "你的房間 " .. G.rCode .. " 還開著", 0xffe25a, F_HUD)
+		Txt(x0, y + 14, x1, y + 26, WF("房裡現在 %d 人", n), 0xcfe8ff, F_SMALL)
+		local bw = 70; local bx = idiv(x0 + x1, 2) - bw - 4
+		UIButton(c, bx, y + 34, bx + bw, y + 50, "回到房間", G.B_ROOM_RETURN, 0x2e9e4f, true, F_HUD)
+		if G.roomRole == G.RR_HOST then UIButton(c, bx + bw + 8, y + 34, bx + 2 * bw + 8, y + 50, "關閉房間", G.B_ROOM_CLOSE, 0xb03a3a, true, F_HUD)
+		else UIButton(c, bx + bw + 8, y + 34, bx + 2 * bw + 8, y + 50, "離開房間", G.B_ROOM_LEAVE, 0xb03a3a, true, F_HUD) end
+		if G.roomRole == G.RR_HOST then
+			Txt(x0 + 8, y + 58, x1 - 8, y + 68, "房間開在你這邊，離開 Roblox 房間就會關閉", 0xa9b8c8, F_SMALL)
+			Txt(x0 + 8, y + 69, x1 - 8, y + 79, "關閉房間要大家投票，超過一半同意才會關", 0xa9b8c8, F_SMALL)
+		end
+		return
+	end
+	if G.rEntering then
+		Txt(x0, y, x1, y + 12, "輸入同一台伺服器朋友的 6 位數房號", 0xcfe8ff, F_SMALL)
+		local shown = {}
+		for i = 1, 6 do shown[i] = i <= #G.rEntry and string.sub(G.rEntry, i, i) or "_" end
+		local mx = idiv(x0 + x1, 2)
+		FillR(c, mx - 40, y + 13, mx + 40, y + 28, 0x0b1220); Frame(c, mx - 41, y + 12, mx + 41, y + 29, 0xffd23a)
+		Txt(x0, y + 13, x1, y + 28, table.concat(shown, " "), 0xffe25a, F_BIG)
+		local kw, kh, gap = 34, 13, 3
+		local kx0, ky = mx - idiv(kw * 3 + gap * 2, 2), y + 33
+		for k = 0, 8 do
+			local kx, kyy = kx0 + (k % 3) * (kw + gap), ky + idiv(k, 3) * (kh + gap)
+			UIButton(c, kx, kyy, kx + kw, kyy + kh, tostring(k + 1), G.B_RK0 + 1 + k, 0x3a7bd5, true, F_HUD)
+		end
+		local ry = ky + 3 * (kh + gap)
+		UIButton(c, kx0, ry, kx0 + kw, ry + kh, "刪除", G.B_RKDEL, 0xb03a3a)
+		UIButton(c, kx0 + kw + gap, ry, kx0 + 2 * kw + gap, ry + kh, "0", G.B_RK0, 0x3a7bd5, true, F_HUD)
+		UIButton(c, kx0 + 2 * (kw + gap), ry, kx0 + 3 * kw + 2 * gap, ry + kh, "加入", G.B_RKGO, 0x2e9e4f, #G.rEntry == 6 and not G.rBusy)
+		UIButton(c, x0 + 8, y1 - 18, x0 + 50, y1 - 5, "返回", G.B_ROOM_BACK, 0x45526a)
+		if G.rStatus ~= "" then Txt(x0 + 52, y1 - 18, x1 - 8, y1 - 5, G.rStatus, 0xffb0b0, F_SMALL) end
+		return
+	end
+	local bw, gap = 64, 4
+	local bx = idiv(x0 + x1, 2) - idiv(bw * 3 + gap * 2, 2)
+	UIButton(c, bx, y, bx + bw, y + 15, "開公開房間", G.B_ROOM_OPEN, 0x2e9e4f, not G.rBusy); bx = bx + bw + gap
+	UIButton(c, bx, y, bx + bw, y + 15, "開私人房間", G.B_ROOM_OPENPRIV, 0x7a5cd6, not G.rBusy); bx = bx + bw + gap
+	UIButton(c, bx, y, bx + bw, y + 15, "輸入房號", G.B_ROOM_CODE, 0x3a7bd5, not G.rBusy)
+	y = y + 20
+	Txt(x0 + 8, y, x1 - 60, y + 11, "這台伺服器的公開房間", 0xffe25a, F_SMALL, 1)
+	UIButton(c, x1 - 58, y - 1, x1 - 8, y + 11, "重新整理", G.B_ROOM_REFRESH, 0x45526a, not G.rBusy)
+	y = y + 13
+	for i = 1, 4 do
+		local ry = y + (i - 1) * 16
+		G.Panel(c, x0 + 8, ry, x1 - 8, ry + 14, 0.35)
+		local r = G.rList[i]
+		if r then
+			Txt(x0 + 12, ry, x1 - 100, ry + 14, r.name, 0xffffff, F_SMALL, 1)
+			Txt(x1 - 100, ry, x1 - 50, ry + 14, WF("%d/%d 人", r.players, r.max), 0xcfe8ff, F_SMALL)
+			UIButton(c, x1 - 46, ry + 1, x1 - 10, ry + 13, "加入", G.B_RJ0 + i - 1, 0x2e9e4f, not G.rBusy)
+		end
+	end
+	y = y + 4 * 16 + 2
+	Txt(x0 + 8, y, x1 - 8, y + 12, G.rStatus ~= "" and G.rStatus or "最多 8 人一起撿，撿到的錢算自己的", G.rStatus == "" and 0xa9b8c8 or 0xffe25a, F_SMALL)
+end
+local function RenderRoom(c, t, frame)
+	local S = G.S
+	DrawWorld(c, t, frame, true)
+	for i, tr2 in ipairs(G.RoomTrashList()) do
+		local s = G.TD[tr2.type].spr
+		for x = 1, s.w do Blend(c, tr2.x + x, tr2.y + s.h, 0x6b4a1e, 0.35) end
+		DrawSpr(c, s, tr2.x, tr2.y, false, tr2.id % 2 == 1)
+		if G.TD[tr2.type].rare and (idiv(frame, 4) + i * 3) % 9 == 0 then PSet(c, tr2.x + idiv(s.w, 2), tr2.y - 1, 0xffffff) end
+	end
+	local function cursor(id, name, cx, cy)
+		local col = RoomCol(id)
+		for k = 0, 4 do PSet(c, cx, cy + k, col); if k < 4 then PSet(c, cx + k, cy + k, col) end end
+		PSet(c, cx + 1, cy + 2, col); PSet(c, cx + 1, cy + 3, col); PSet(c, cx + 2, cy + 3, col)
+		local nw = TW(F_SMALL, name) + 2
+		if cx + 4 + nw > LW - 2 then Txt(cx - nw - 1, cy + 3, cx - 1, cy + 11, name, col, F_SMALL, 1)
+		else Txt(cx + 4, cy + 3, cx + 4 + nw, cy + 11, name, col, F_SMALL, 1) end
+	end
+	if G.roomRole == G.RR_HOST and G.rHost then
+		for id, p in pairs(G.rHost.players) do if id ~= G.Room.HOST_ID and p.online then cursor(id, p.name, p.cx, p.cy) end end
+	else
+		for id, o in pairs(G.rCli.others) do if id ~= G.rCli.me then cursor(id, o.name or "", o.cx or 0, o.cy or 0) end end
+	end
+	DrawFX(c)
+	G.Panel(c, 0, 0, LW, 14, 0.55)
+	DrawSpr(c, G.SP_COIN, 3, 3)
+	local m = WF("$ %d", S.money); local mw = TW(F_HUD, m)
+	Txt(13, 0, 13 + mw + 2, 14, m, 0xffe25a, F_HUD, 1)
+	local n = G.rHost and G.rHost:Online() or 1
+	if not G.rHost then for _ in pairs(G.rCli.others) do n = n + 1 end end
+	Txt(mw + 20, 0, mw + 120, 14, "房號 " .. G.rCode .. WF("　%d 人", n), 0xcfe8ff, F_SMALL, 1)
+	if G.roomRole == G.RR_HOST then
+		UIButton(c, LW - 98, 1, LW - 50, 13, "回主畫面", G.B_ROOM_LEAVE, 0x45526a)
+		UIButton(c, LW - 48, 1, LW - 2, 13, "關閉房間", G.B_ROOM_CLOSE, 0xb03a3a, not (G.rHost and G.rHost.voting))
+	else UIButton(c, LW - 48, 1, LW - 2, 13, "離開", G.B_ROOM_LEAVE, 0xb03a3a) end
+	local tp = G.rHost and G.rHost.teamPicked or G.rCli.teamPicked
+	local tg = G.rHost and G.Room.TEAM_GOAL or G.rCli.teamGoal
+	local bw, by = 90, 17
+	local bx = idiv(LW - bw, 2)
+	G.Panel(c, bx - 4, by - 1, bx + bw + 4, by + 17, 0.5)
+	Txt(bx, by, bx + bw, by + 9, WF("大家一起撿 %d / %d", tp, tg), tp >= tg and 0x9fffb0 or 0xffffff, F_SMALL)
+	FillR(c, bx, by + 11, bx + bw, by + 14, 0x0b1220)
+	FillR(c, bx, by + 11, bx + min(bw, idiv(bw * tp, max(1, tg))), by + 14, 0x2e9e4f)
+	BottomMsg(c, WF("我這次撿了 %d 個，賺了 $%d", G.rSessPicked, G.rSessEarned), 0xffe25a, idiv(LW, 2))
+	local voting = G.rHost and G.rHost.voting or (not G.rHost and G.rCli.voting)
+	if voting then
+		local yv, nv, tot
+		if G.rHost then yv, nv, tot = G.rHost:Votes() else yv, nv, tot = G.rCli.voteYes, G.rCli.voteNo, G.rCli.voteTotal end
+		local px0, px1, py0, py1 = 58, LW - 58, 44, 100
+		G.WoodPanel(c, px0, py0, px1, py1)
+		Txt(px0, py0 + 4, px1, py0 + 18, "房主想關閉房間", 0xffe25a, F_HUD)
+		Txt(px0, py0 + 18, px1, py0 + 30, WF("同意 %d　不同意 %d　（共 %d 人，要超過一半）", yv, nv, tot), 0xffffff, F_SMALL)
+		if not G.rIVoted then
+			UIButton(c, px0 + 12, py0 + 34, px0 + 62, py0 + 50, "同意關閉", G.B_ROOM_YES, 0xb03a3a)
+			UIButton(c, px1 - 62, py0 + 34, px1 - 12, py0 + 50, "繼續玩", G.B_ROOM_NO, 0x2e9e4f)
+		else Txt(px0, py0 + 34, px1, py0 + 50, "已投票，等其他人…", 0xa9b8c8, F_SMALL) end
+	end
+end
+
 function G.Game_Render(c)
 	table.clear(G.texts); table.clear(G.btns)
 	G.textBoxRect = nil
@@ -1015,7 +1145,8 @@ function G.Game_Render(c)
 	if sc == G.SC_LOADING then RenderLoading(c, now)
 	elseif sc == G.SC_TITLE then RenderTitle(c, t, frame); DrawFX(c)
 	elseif sc == G.SC_PLAY then RenderPlay(c, t, frame)
-	elseif sc == G.SC_RESULT then RenderResult(c, t, frame) end
+	elseif sc == G.SC_RESULT then RenderResult(c, t, frame)
+	elseif sc == G.SC_ROOM then RenderRoom(c, t, frame) end
 	local ov = G.ov
 	if ov == G.OV_SHOP then RenderShop(c)
 	elseif ov == G.OV_STATS then RenderStats(c)
@@ -1027,7 +1158,8 @@ function G.Game_Render(c)
 	elseif ov == G.OV_SYNC then RenderSync(c)
 	elseif ov == G.OV_WHEEL then RenderWheel(c)
 	elseif ov == G.OV_RANK then RenderRank(c)
-	elseif ov == G.OV_NICK then RenderNick(c) end
+	elseif ov == G.OV_NICK then RenderNick(c)
+	elseif ov == G.OV_ROOM then RenderRoomLobby(c) end
 	RenderCorePopup(c)
 	Frame(c, 0, 0, LW, LH, 0x13202e)
 end

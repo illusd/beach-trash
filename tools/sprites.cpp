@@ -4,7 +4,9 @@ u32 Now() { return 0; }
 float MeasureW(int f, const std::wstring& s) { return s.size() * FONT_PX[f]; }
 void P_Popup(const std::wstring&) {} bool P_Fullscreen() { return false; } bool P_IsMobile() { return false; } bool P_IsWeb() { return false; }
 bool P_IsDemo() { return false; } void P_OpenUrl(const char*) {}
-bool P_CanExit() { return false; } void P_Minimize() {} void P_Http(int, const char*, const std::string&, const std::string&, bool) {}
+bool P_CanExit() { return false; } void P_Minimize() {} // 多人房間：電腦版、手機版的連線在下一階段加上
+void P_Room(const std::string& cmd) { if (cmd.compare(0, 4, "open") == 0 || cmd.compare(0, 4, "join") == 0) Game_RoomEvent("error 這個版本還不能連線，請先用網頁版開房"); else if (cmd == "list") Game_RoomEvent("list\n"); }
+void P_Http(int, const char*, const std::string&, const std::string&, bool) {}
 void P_ToggleFullscreen() {} void P_Beep(int) {} void P_BeginGhost() {} void P_MoveGhost() {} int P_EndGhost() { return 0; }
 void P_ShowMenu() {} void P_Exit() {} void P_SaveFile(const std::string&) {} std::string P_LoadFile() { return ""; }
 static void Out(const char* dir, const char* name, int w, int h, std::function<void(Canvas&)> fn) {

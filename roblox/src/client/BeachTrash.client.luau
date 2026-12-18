@@ -20,6 +20,7 @@ local RF_Load = remotes:WaitForChild("Load")
 local RE_Save = remotes:WaitForChild("Save")
 local RF_Http = remotes:WaitForChild("Http")
 local RF_Filter = remotes:WaitForChild("FilterName")
+local RE_Room = remotes:WaitForChild("Room")
 
 local floor, max, min = math.floor, math.max, math.min
 local band, rshift, lshift, bor = bit32.band, bit32.rshift, bit32.lshift, bit32.bor
@@ -63,6 +64,16 @@ function G.P_Http(req, method, path, body, _blocking)
 		G.Game_HttpDone(req, tonumber(status) or 0, resp or "")
 	end)
 end
+
+-- 多人房間：指令交給伺服器轉送（同一台 Roblox 伺服器的玩家之間），結果在下一幀交回遊戲
+local roomEvents = {}
+function G.P_Room(cmd) RE_Room:FireServer(cmd) end
+RE_Room.OnClientEvent:Connect(function(ev) if type(ev) == "string" then table.insert(roomEvents, ev) end end)
+RunService.Heartbeat:Connect(function()
+	if #roomEvents == 0 then return end
+	local list = roomEvents; roomEvents = {}
+	for _, ev in ipairs(list) do G.Game_RoomEvent(ev) end
+end)
 
 -- 自己取的名字先給 Roblox 過濾，被改過（有不能用的字）就不接受
 function G.P_FilterName(n, cb)
@@ -329,7 +340,7 @@ nameBox.Text = ""
 nameBox.Parent = back
 local boxShown = false
 nameBox:GetPropertyChangedSignal("Text"):Connect(function()
-	local clean = G.CleanName(nameBox.Text)
+	local clean = G.form == G.FORM_CODE and G.CleanCode(nameBox.Text) or G.CleanName(nameBox.Text)
 	if clean ~= nameBox.Text then nameBox.Text = clean end
 	G.fv[0] = clean
 end)

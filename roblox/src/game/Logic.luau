@@ -130,6 +130,7 @@ end
 
 function G.OnButton(id)
 	local S = G.S
+	if G.RoomOnButton and G.RoomOnButton(id) then return end
 	if id == G.B_SHOP then G.ov = G.OV_SHOP; if G.mode ~= G.GM_CASUAL and G.scene == G.SC_PLAY then G.paused = true end
 	elseif id == G.B_STATS then G.ov = G.OV_STATS
 	elseif id == G.B_HELP then G.ov = G.OV_HELP
@@ -167,7 +168,8 @@ function G.OnButton(id)
 	elseif id == G.B_ACC_OUT then G.Logout()
 	elseif id == G.B_ACC_REDEEM then G.AccountRedeem()
 	elseif id == G.B_FORM_OK then G.FormSubmit()
-	elseif id == G.B_FORM_BACK then G.form = G.FORM_NONE
+	elseif id == G.B_FORM_BACK then if G.form == G.FORM_CODE then G.ov = G.OV_SETTINGS end; G.form = G.FORM_NONE
+	elseif id == G.B_CODE then G.ov = G.OV_SYNC; G.FormOpen(G.FORM_CODE)
 	elseif id == G.B_NCUSTOM then G.FormOpen(G.FORM_NAME)
 	elseif id == G.B_TAB2 then G.shopTab = 2
 	elseif id == G.B_AUNTIE then G.AuntieHire()
@@ -253,6 +255,7 @@ function G.Game_MouseDown(lx, ly)
 	local b = G.HitBtn(lx, ly)
 	if b >= 0 then G.pressBtn = b; return 0 end
 	if G.ov ~= G.OV_NONE then return 0 end
+	if G.scene == G.SC_ROOM then G.RoomClick(lx, ly); return 0 end
 	if G.scene ~= G.SC_PLAY then return 1 end
 	local now = G.Now()
 	if G.mode == G.GM_CASUAL and S.hasBag then
@@ -342,6 +345,7 @@ function G.Game_MouseDown(lx, ly)
 end
 function G.Game_MouseMove(lx, ly)
 	G.mx = lx; G.my = ly; G.mouseIn = true
+	if G.RoomMouseMove then G.RoomMouseMove(lx, ly) end
 	if G.drag == G.DR_BAGPRESS and abs(lx - G.downX) + abs(ly - G.downY) > 3 then
 		if G.S.bagCount == 0 then G.Toast("袋子是空的，先撿點垃圾吧"); G.drag = G.DR_NONE; return end
 		G.drag = G.DR_BAG_GAME   -- Roblox 版跟全螢幕一樣，用遊戲裡的綠色回收桶
@@ -380,6 +384,7 @@ end
 -- 8 = Backspace, 13 = Enter, 27 = Esc（Roblox 的 Esc 是系統選單，平台不會送）, 'P' = 暫停
 function G.Game_Key(key)
 	if G.ov == G.OV_DEMOEND then return end
+	if G.form == G.FORM_NONE and G.RoomKey and G.RoomKey(key) then return end
 	if G.form ~= G.FORM_NONE then
 		if key == 27 then G.form = G.FORM_NONE end
 		if key == 13 then G.FormSubmit() end
@@ -484,6 +489,7 @@ function G.Game_Update()
 	G.SyncTick()
 	G.GlobalTick()
 	if G.scene ~= G.SC_LOADING then G.RankTick() end
+	if G.RoomUpdate then G.RoomUpdate() end
 	G.WheelUpdate()
 	if lastX == 0 or now - lastX > 5000 then
 		lastX = now ~= 0 and now or 1

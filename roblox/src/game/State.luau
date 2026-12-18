@@ -46,10 +46,10 @@ end
 G.S = G.NewSave()
 
 -- 場景、模式、視窗、拖曳
-G.SC_LOADING, G.SC_TITLE, G.SC_PLAY, G.SC_RESULT = 0, 1, 2, 3
+G.SC_LOADING, G.SC_TITLE, G.SC_PLAY, G.SC_RESULT, G.SC_ROOM = 0, 1, 2, 3, 4
 G.GM_CASUAL, G.GM_TA, G.GM_SURV, G.GM_SORT = 0, 1, 2, 3
-G.OV_NONE, G.OV_SHOP, G.OV_STATS, G.OV_HELP, G.OV_PAUSE, G.OV_QUESTS, G.OV_BOOK, G.OV_SETTINGS, G.OV_SYNC, G.OV_DEMOEND, G.OV_WHEEL, G.OV_RANK, G.OV_NICK =
-	0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12
+G.OV_NONE, G.OV_SHOP, G.OV_STATS, G.OV_HELP, G.OV_PAUSE, G.OV_QUESTS, G.OV_BOOK, G.OV_SETTINGS, G.OV_SYNC, G.OV_DEMOEND, G.OV_WHEEL, G.OV_RANK, G.OV_NICK, G.OV_ROOM =
+	0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13
 G.DR_NONE, G.DR_BAGPRESS, G.DR_BAG_DESK, G.DR_BAG_GAME = 0, 1, 2, 3
 function G.DriftMs() return G.DRIFT_BASE_MS + 20000 * G.S.upNet end
 
@@ -65,9 +65,11 @@ do
 		"B_DL", "B_KEY0", "B_KEY1", "B_KEY2", "B_KEY3", "B_KEY4", "B_KEY5", "B_KEY6", "B_KEY7", "B_KEY8", "B_KEY9", "B_KEYDEL",
 		"B_ACC_LOGIN", "B_ACC_REG", "B_ACC_OUT", "B_ACC_PIN", "B_ACC_REDEEM", "B_FORM_OK", "B_FORM_BACK", "B_FORM_TAB", "B_FORM_SHIFT", "B_FORM_DEL", "B_FORM_F0", "B_FORM_F1",
 		"B_NCUSTOM", "B_TAB2", "B_AUNTIE",
+		"B_CODE", "B_ROOM", "B_ROOM_OPEN", "B_ROOM_OPENPRIV", "B_ROOM_CODE", "B_ROOM_BACK", "B_ROOM_REFRESH", "B_ROOM_RETURN", "B_ROOM_CLOSE", "B_ROOM_LEAVE", "B_ROOM_YES", "B_ROOM_NO", "B_RKDEL", "B_RKGO",
 	}
 	for i, n in ipairs(names) do G[n] = i end
 	G.B_CH0 = 400
+	G.B_RK0, G.B_RJ0 = 300, 320
 end
 
 G.scene = G.SC_LOADING
@@ -606,7 +608,7 @@ function G.Game_HttpDone(req, status, body)
 	local S = G.S
 	if req >= G.REQ_GLOBGET then G.GlobalDone(req, status, body); return end
 	if req >= G.REQ_RANKGET then G.RankDone(req, status, body); return end
-	if req >= G.REQ_ACC_REG and req <= G.REQ_ACC_REDEEM then G.AccountDone(req, status, body); return end
+	if req >= G.REQ_ACC_REG and req <= G.REQ_CODE then G.AccountDone(req, status, body); return end
 	G.syncBusy = false
 	local now = G.Now()
 	if status <= 0 then
@@ -695,8 +697,8 @@ function G.SyncLink()
 end
 
 -- ================================================================ 帳號（Roblox 版用電腦／手機／網頁版給的 8 位連結碼登入）
-G.REQ_ACC_REG, G.REQ_ACC_LOGIN, G.REQ_ACC_PIN, G.REQ_ACC_REDEEM = 6, 7, 8, 9
-G.FORM_NONE, G.FORM_LOGIN, G.FORM_REG, G.FORM_NAME = 0, 1, 2, 3
+G.REQ_ACC_REG, G.REQ_ACC_LOGIN, G.REQ_ACC_PIN, G.REQ_ACC_REDEEM, G.REQ_CODE = 6, 7, 8, 9, 10
+G.FORM_NONE, G.FORM_LOGIN, G.FORM_REG, G.FORM_NAME, G.FORM_CODE = 0, 1, 2, 3, 4
 G.form = G.FORM_NONE
 G.fv = { [0] = "", "" }
 G.pendingAcct, G.linkAcct = "", false
@@ -726,7 +728,20 @@ function G.NameDone(n)   -- 名字確定（Roblox 版先經過 Roblox 的文字�
 	else G.Toast("新名字：" .. G.Nick() .. "（打完一場就會上榜）", 3000) end
 	G.ov = G.OV_RANK; G.RankFetch()
 end
+-- 兌換碼：英文大寫、數字、- _，最多 20 個字
+function G.CleanCode(n)
+	return string.sub(string.gsub(string.upper(n), "[^A-Z0-9_%-]", ""), 1, 20)
+end
+function G.RedeemWho() return G.S.syncCode == "" and ("d" .. tostring(G.RankId())) or ("a" .. G.S.syncCode) end
 function G.FormSubmit()
+	if G.form == G.FORM_CODE then
+		if G.syncBusy then return end
+		local code = G.CleanCode(G.fv[0])
+		if #code < 3 then G.Toast("請輸入兌換碼"); G.P_Beep(2); return end
+		G.syncBusy = true
+		G.P_Http(G.REQ_CODE, "POST", "/api/redeem", code .. "\n" .. G.RedeemWho(), false)
+		return
+	end
 	if G.form ~= G.FORM_NAME then return end
 	local n = G.CleanName(G.fv[0])
 	if n ~= "" and G.BadName(n) then G.Toast("這個名字不能用，換一個吧"); G.P_Beep(2); return end
@@ -765,6 +780,25 @@ function G.AccountDone(req, status, body)
 	G.syncBusy = false
 	if status <= 0 then G.Toast("連不上伺服器，請檢查網路"); G.P_Beep(2); return end
 	local b = string.gsub(body, "[\r\n]+$", "")
+	if req == G.REQ_CODE then
+		local S = G.S
+		if status == 200 then
+			local money, xp, note = string.match(b, "^(%-?%d+)\t(%-?%d+)\t?(.*)$")
+			money = tonumber(money) or 0; xp = tonumber(xp) or 0
+			S.money = S.money + money; if xp > 0 then G.AddXp(xp) end
+			G.form = G.FORM_NONE; G.ov = G.OV_NONE; G.dirty = true; G.syncDirty = true; G.SaveNow()
+			local msg = "兌換成功！"
+			if money ~= 0 then msg = msg .. WF(" +$%d", money) end
+			if xp ~= 0 then msg = msg .. WF(" +%d 經驗", xp) end
+			if note and note ~= "" then msg = msg .. "　" .. note end
+			G.P_Popup(msg); G.Toast(msg, 4000); G.P_Beep(1)
+		elseif status == 404 then G.Toast("沒有這個兌換碼，檢查一下有沒有打錯"); G.P_Beep(2)
+		elseif status == 409 then G.Toast("你已經兌換過這個兌換碼了"); G.P_Beep(2)
+		elseif status == 410 then G.Toast("這個兌換碼已經過期或被兌換完了"); G.P_Beep(2)
+		elseif status == 429 then G.Toast("試太多次了，請等一下再試"); G.P_Beep(2)
+		else G.Toast(WF("兌換失敗（%d）", status)) end
+		return
+	end
 	if req == G.REQ_ACC_REDEEM then
 		local user, code = string.match(b, "^([a-z0-9_]+)\n(%d+)$")
 		if status == 200 and user and #code == 12 then

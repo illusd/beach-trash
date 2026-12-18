@@ -14,6 +14,7 @@ local RF_Load = Instance.new("RemoteFunction"); RF_Load.Name = "Load"; RF_Load.P
 local RE_Save = Instance.new("RemoteEvent"); RE_Save.Name = "Save"; RE_Save.Parent = remotes
 local RF_Http = Instance.new("RemoteFunction"); RF_Http.Name = "Http"; RF_Http.Parent = remotes
 local RF_Filter = Instance.new("RemoteFunction"); RF_Filter.Name = "FilterName"; RF_Filter.Parent = remotes
+local RE_Room = Instance.new("RemoteEvent"); RE_Room.Name = "Room"; RE_Room.Parent = remotes
 remotes.Parent = folder
 
 -- 這是單人 2D 遊戲，不需要角色
@@ -68,6 +69,7 @@ local ALLOWED = {
 	{ "GET", "^/api/rank%?board=%a+&dev=%d+$" }, { "POST", "^/api/rank%?board=%a+$" },
 	{ "GET", "^/api/global$" }, { "POST", "^/api/global$" },
 	{ "POST", "^/api/account%?a=redeem$" },
+	{ "POST", "^/api/redeem$" },
 }
 local function Allowed(method, path)
 	for _, a in ipairs(ALLOWED) do if a[1] == method and string.match(path, a[2]) then return true end end
@@ -160,3 +162,73 @@ task.spawn(function()
 	end
 end)
 print("[BeachTrash] 伺服器就緒")
+
+
+-- ---------------------------------------------------------------- 多人房間：開房的玩家是房主（房間規則在他的裝置上跑），這裡只負責配對和轉送訊息
+local rooms = {}      -- [房號] = { host = 玩家, hostPeer = ID, name, public, players, members = { [ID] = 玩家 } }
+local peerOf = {}     -- [玩家] = { peer = ID, code = 房號 }
+local roomRate = {}   -- 每人每秒最多 40 則
+local function RoomSend(p, ev) if p and p.Parent then RE_Room:FireClient(p, ev) end end
+local function RoomCleanName(p, s)
+	s = string.sub(string.gsub(s, "[\r\n\t]", " "), 1, 40)
+	return FilterFor(p, s) or "房間"
+end
+local function RoomRemove(code, why)
+	local r = rooms[code]; if not r then return end
+	rooms[code] = nil
+	for _, m in pairs(r.members) do RoomSend(m, why or "lost"); peerOf[m] = nil end
+	peerOf[r.host] = nil
+end
+local function RoomLeave(p)
+	local me = peerOf[p]; if not me then return end
+	peerOf[p] = nil
+	local r = rooms[me.code]; if not r then return end
+	if r.host == p then RoomRemove(me.code, "lost")
+	else r.members[me.peer] = nil; RoomSend(r.host, "drop " .. me.peer) end
+end
+RE_Room.OnServerEvent:Connect(function(p, cmd)
+	if type(cmd) ~= "string" or #cmd > 30000 then return end
+	local t = os.clock()
+	local rr = roomRate[p]; if not rr or t - rr.t > 1 then rr = { t = t, n = 0 }; roomRate[p] = rr end
+	rr.n = rr.n + 1; if rr.n > 40 then return end
+	local op, rest = string.match(cmd, "^([^\n]*)\n?(.*)$")
+	if op == "list" then
+		local out = {}
+		for code, r in pairs(rooms) do
+			local n = r.players or 1
+			if r.public and n < 8 then table.insert(out, code .. "\t" .. r.name .. "\t" .. n .. "\t8") end
+		end
+		RoomSend(p, "list\n" .. table.concat(out, "\n"))
+	elseif op == "open" then
+		local peer, pub, name = string.match(rest, "^([a-z0-9]+)\n([01])\n(.*)$")
+		if not peer or #peer > 16 then RoomSend(p, "error 開房失敗"); return end
+		RoomLeave(p)
+		local code
+		for _ = 1, 20 do code = tostring(math.random(100000, 999999)); if not rooms[code] then break end end
+		rooms[code] = { host = p, hostPeer = peer, name = RoomCleanName(p, name), public = pub == "1", players = 1, members = {} }
+		peerOf[p] = { peer = peer, code = code }
+		RoomSend(p, "opened " .. code)
+	elseif op == "join" then
+		local peer, code = string.match(rest, "^([a-z0-9]+)\n(%d+)$")
+		local r = code and rooms[code]
+		if not r then RoomSend(p, "error 找不到這個房號（只能加入同一台伺服器的房間）"); return end
+		if (r.players or 1) >= 8 then RoomSend(p, "error 房間滿了"); return end
+		RoomLeave(p)
+		r.members[peer] = p; peerOf[p] = { peer = peer, code = code }
+		RoomSend(p, "joined")
+	elseif op == "send" then
+		local me = peerOf[p]; if not me then return end
+		local r = rooms[me.code]; if not r then return end
+		local to, data = string.match(rest, "^([^\n]*)\n(.*)$")
+		if not to then return end
+		if r.host == p then RoomSend(r.members[to], "msg host\n" .. data)
+		elseif to == "host" then RoomSend(r.host, "msg " .. me.peer .. "\n" .. data) end
+	elseif op == "players" then
+		local me = peerOf[p]; local r = me and rooms[me.code]
+		if r and r.host == p then r.players = tonumber(rest) or 1 end
+	elseif op == "close" then
+		local me = peerOf[p]; local r = me and rooms[me.code]
+		if r and r.host == p then RoomRemove(me.code, "lost") end
+	elseif op == "leave" then RoomLeave(p) end
+end)
+Players.PlayerRemoving:Connect(function(p) RoomLeave(p); roomRate[p] = nil end)

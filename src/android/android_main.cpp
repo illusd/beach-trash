@@ -90,6 +90,8 @@ static int JniHttp(const std::string& method, const std::string& url, const std:
     vm->DetachCurrentThread();
     return status;
 }
+// 多人房間：電腦版、手機版的連線在下一階段加上
+void P_Room(const std::string& cmd) { if (cmd.compare(0, 4, "open") == 0 || cmd.compare(0, 4, "join") == 0) Game_RoomEvent("error 這個版本還不能連線，請先用網頁版開房"); else if (cmd == "list") Game_RoomEvent("list\n"); }
 void P_Http(int id, const char* method, const std::string& path, const std::string& body, bool) {
     std::string m = method, url = std::string(API_BASE) + path;
     std::thread([id, m, url, body]() {

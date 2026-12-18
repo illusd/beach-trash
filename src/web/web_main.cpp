@@ -14,6 +14,7 @@ IMPORT("js_load") void js_load(char* p);
 IMPORT("js_http") void js_http(int id, const char* method, const char* path, int plen, const char* body, int blen, int keepalive);
 IMPORT("js_fullscreen") void js_fullscreen();
 IMPORT("js_open_url") void js_open_url(const char* p, int n);
+IMPORT("js_room") void js_room(const char* p, int n);
 }
 // libc++ 需要的例外處理符號（這裡不使用例外）
 extern "C" void* __cxa_allocate_exception(size_t) { abort(); }
@@ -35,6 +36,7 @@ void P_Beep(int k) { if (!S.mute && g_synthReady) g_synth.Play(k); }
 void P_BeginGhost() {} void P_MoveGhost() {} int P_EndGhost() { return 1; } void P_ShowMenu() {} void P_Exit() {}
 void P_SaveFile(const std::string& d) { js_save(d.data(), (int)d.size()); }
 std::string P_LoadFile() { int n = js_load_len(); if (n <= 0) return ""; std::string s(n, '\0'); js_load(&s[0]); return s; }
+void P_Room(const std::string& cmd) { js_room(cmd.data(), (int)cmd.size()); }
 void P_Http(int id, const char* method, const std::string& path, const std::string& body, bool blocking) {
     js_http(id, method, path.data(), (int)path.size(), body.data(), (int)body.size(), blocking ? 1 : 0);
 }
@@ -72,6 +74,9 @@ EXPORT("bt_mouse") void bt_mouse(int type, float x, float y) {
 }
 EXPORT("bt_hover_end") void bt_hover_end() { g_mouseIn = false; }
 EXPORT("bt_key") void bt_key(int k) { Game_Key(k); }
+static std::vector<char> g_roomBuf;
+EXPORT("bt_room_buf") char* bt_room_buf(int n) { g_roomBuf.resize(n + 1); return g_roomBuf.data(); }
+EXPORT("bt_room_event") void bt_room_event(int n) { Game_RoomEvent(std::string(g_roomBuf.data(), n)); }
 EXPORT("bt_char") void bt_char(int ch) { Game_Char((unsigned)ch); }
 EXPORT("bt_get_bag") void bt_get_bag() { GetBag(); }
 EXPORT("bt_visible") void bt_visible(int v) { g_visible = v != 0; if (!v) { SaveNow(); Game_SyncFlush(); } }

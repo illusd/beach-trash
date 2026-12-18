@@ -10,6 +10,7 @@
 #include <ctime>
 #include <climits>
 #include <string>
+#include "room.h"
 #include <vector>
 #include <algorithm>
 #include <initializer_list>
@@ -503,9 +504,9 @@ struct SaveData {
     std::string acct, nickName; long long auntieUntil = 0;   // 帳號名稱、自己取的名字（UTF-8）、打掃阿姨做到幾點（秒）
 } S;
 
-enum Scene { SC_LOADING, SC_TITLE, SC_PLAY, SC_RESULT };
+enum Scene { SC_LOADING, SC_TITLE, SC_PLAY, SC_RESULT, SC_ROOM };
 enum GMode { GM_CASUAL, GM_TA, GM_SURV, GM_SORT };
-enum Overlay { OV_NONE, OV_SHOP, OV_STATS, OV_HELP, OV_PAUSE, OV_QUESTS, OV_BOOK, OV_SETTINGS, OV_SYNC, OV_DEMOEND, OV_WHEEL, OV_RANK, OV_NICK };
+enum Overlay { OV_NONE, OV_SHOP, OV_STATS, OV_HELP, OV_PAUSE, OV_QUESTS, OV_BOOK, OV_SETTINGS, OV_SYNC, OV_DEMOEND, OV_WHEEL, OV_RANK, OV_NICK, OV_ROOM };
 enum DragM { DR_NONE, DR_BAGPRESS, DR_BAG_DESK, DR_BAG_GAME };
 static u32 DriftMs() { return DRIFT_BASE_MS + 20000u * (u32)S.upNet; }
 enum {
@@ -518,6 +519,8 @@ enum {
     B_DL, B_KEY0, B_KEY1, B_KEY2, B_KEY3, B_KEY4, B_KEY5, B_KEY6, B_KEY7, B_KEY8, B_KEY9, B_KEYDEL,
     B_ACC_LOGIN, B_ACC_REG, B_ACC_OUT, B_ACC_PIN, B_ACC_REDEEM, B_FORM_OK, B_FORM_BACK, B_FORM_TAB, B_FORM_SHIFT, B_FORM_DEL, B_FORM_F0, B_FORM_F1,
     B_NCUSTOM, B_TAB2, B_AUNTIE,
+    B_CODE, B_ROOM, B_ROOM_OPEN, B_ROOM_OPENPRIV, B_ROOM_CODE, B_ROOM_BACK, B_ROOM_REFRESH, B_ROOM_RETURN, B_ROOM_CLOSE, B_ROOM_LEAVE, B_ROOM_YES, B_ROOM_NO, B_RKDEL, B_RKGO,
+    B_RK0 = 300, B_RJ0 = 320,   // 房號鍵盤 0～9、公開房間列表的加入
     B_CH0 = 400   // 螢幕鍵盤的字：B_CH0 + 列*10 + 第幾個
 };
 
@@ -990,8 +993,8 @@ static long long NextGoal(long long v) {
     for (long long p = 1000; ; p *= 10) for (int m : { 1, 2, 5 }) if (p * m > v) return p * m;
 }
 // ================================================================ 帳號（帳號密碼登入，進度存在雲端；底下還是用 12 位數的雲端存檔編號）
-enum { REQ_ACC_REG = 6, REQ_ACC_LOGIN, REQ_ACC_PIN, REQ_ACC_REDEEM };
-enum Form { FORM_NONE, FORM_LOGIN, FORM_REG, FORM_NAME };
+enum { REQ_ACC_REG = 6, REQ_ACC_LOGIN, REQ_ACC_PIN, REQ_ACC_REDEEM, REQ_CODE };
+enum Form { FORM_NONE, FORM_LOGIN, FORM_REG, FORM_NAME, FORM_CODE };
 static Form g_form = FORM_NONE;
 static std::wstring g_fv[2]; static int g_ff = 0; static bool g_fShift = false;
 static std::string g_pendingAcct, g_pin; static bool g_linkAcct = false; static u32 g_pinUntil = 0;
@@ -1000,7 +1003,8 @@ static void FormOpen(Form f) {
     g_form = f; g_fv[0].clear(); g_fv[1].clear(); g_ff = 0; g_fShift = false;
     if (f == FORM_NAME) g_fv[0] = FromUtf8(S.nickName);
 }
-static int FormMax(int f) { return g_form == FORM_NAME ? 8 : f == 0 ? 16 : 32; }
+static int FormMax(int f) { return g_form == FORM_NAME ? 8 : g_form == FORM_CODE ? 20 : f == 0 ? 16 : 32; }
+static bool OneField() { return g_form == FORM_NAME || g_form == FORM_CODE; }
 static bool BadName(const std::wstring& n) {
     static const wchar_t* BAD[] = { L"fuck", L"shit", L"bitch", L"dick", L"cunt", L"nigg", L"porn", L"sex", L"幹你", L"操你", L"靠北", L"靠杯", L"雞掰", L"機掰", L"屌", L"白癡", L"白痴", L"智障", L"去死", L"婊", L"屄", L"他媽", L"你媽", L"垃圾人" };
     std::wstring l = n; for (auto& ch : l) if (ch >= L'A' && ch <= L'Z') ch += 32;
@@ -1011,17 +1015,28 @@ static void FormSubmit();
 static void FormType(unsigned ch) {
     if (g_form == FORM_NONE) return;
     if (ch == 8) { if (!g_fv[g_ff].empty()) g_fv[g_ff].pop_back(); return; }
-    if (ch == 9) { if (g_form != FORM_NAME) g_ff ^= 1; return; }
-    if (ch == 13) { if (g_form != FORM_NAME && g_ff == 0) g_ff = 1; else FormSubmit(); return; }
-    if (g_form != FORM_NAME && g_ff == 0 && ch >= 'A' && ch <= 'Z') ch += 32;   // 帳號一律小寫
+    if (ch == 9) { if (!OneField()) g_ff ^= 1; return; }
+    if (ch == 13) { if (!OneField() && g_ff == 0) g_ff = 1; else FormSubmit(); return; }
+    if (g_form == FORM_CODE && ch >= 'a' && ch <= 'z') ch -= 32;   // 兌換碼一律大寫
+    else if (g_form != FORM_NAME && g_ff == 0 && ch >= 'A' && ch <= 'Z') ch += 32;   // 帳號一律小寫
     bool ok;
-    if (g_form == FORM_NAME) ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || (ch >= 0x4E00 && ch <= 0x9FFF);
+    if (g_form == FORM_CODE) ok = (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_';
+    else if (g_form == FORM_NAME) ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || (ch >= 0x4E00 && ch <= 0x9FFF);
     else if (g_ff == 0) ok = (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_';
     else ok = ch >= 0x21 && ch <= 0x7E;
     if (!ok || (int)g_fv[g_ff].size() >= FormMax(g_ff)) return;
     g_fv[g_ff] += (wchar_t)ch;
 }
+static std::string RedeemWho() { return S.syncCode.empty() ? "d" + std::to_string(RankId()) : "a" + S.syncCode; }
 static void FormSubmit() {
+    if (g_form == FORM_CODE) {
+        if (g_syncBusy) return;
+        std::string code = Utf8(g_fv[0]);
+        if (code.size() < 3) { Toast(L"請輸入兌換碼"); P_Beep(2); return; }
+        g_syncBusy = true;
+        P_Http(REQ_CODE, "POST", "/api/redeem", code + "\n" + RedeemWho(), false);
+        return;
+    }
     if (g_form == FORM_NAME) {
         std::wstring n = g_fv[0];
         if (!n.empty() && BadName(n)) { Toast(L"這個名字不能用，換一個吧"); P_Beep(2); return; }
@@ -1081,6 +1096,25 @@ static void AccountDone(int req, int status, const std::string& body) {
         if (status == 200 && b.size() == 8) { g_pin = b; g_pinUntil = Now() + 600000; P_Beep(0); }
         else Toast(WF(L"拿連結碼失敗（%d）", status));
         break;
+    case REQ_CODE: {
+        if (status == 200) {
+            int money = atoi(b.c_str()); size_t t = b.find('\t'); int xp = t == std::string::npos ? 0 : atoi(b.c_str() + t + 1);
+            size_t t2 = t == std::string::npos ? t : b.find('\t', t + 1);
+            std::wstring note = t2 == std::string::npos ? std::wstring() : FromUtf8(b.substr(t2 + 1));
+            S.money += money; if (xp > 0) AddXp(xp);
+            g_form = FORM_NONE; g_ov = OV_NONE; g_dirty = true; g_syncDirty = true; SaveNow();
+            std::wstring msg = L"兌換成功！";
+            if (money) msg += WF(L" +$%d", money);
+            if (xp) msg += WF(L" +%d 經驗", xp);
+            if (!note.empty()) msg += L"　" + note;
+            P_Popup(msg); Toast(msg, 4000); P_Beep(1);
+        } else if (status == 404) { Toast(L"沒有這個兌換碼，檢查一下有沒有打錯"); P_Beep(2); }
+        else if (status == 409) { Toast(L"你已經兌換過這個兌換碼了"); P_Beep(2); }
+        else if (status == 410) { Toast(L"這個兌換碼已經過期或被兌換完了"); P_Beep(2); }
+        else if (status == 429) { Toast(L"試太多次了，請等一下再試"); P_Beep(2); }
+        else Toast(WF(L"兌換失敗（%d）", status));
+        break;
+    }
     case REQ_ACC_REDEEM: {
         size_t nl = b.find('\n');
         if (status == 200 && nl != std::string::npos && b.size() - nl - 1 == 12) {
@@ -1101,7 +1135,7 @@ static void AccountPin() {
 static void Game_HttpDone(int req, int status, const std::string& body) {
     if (req >= REQ_GLOBGET) { GlobalDone(req, status, body); return; }
     if (req >= REQ_RANKGET) { RankDone(req, status, body); return; }
-    if (req >= REQ_ACC_REG && req <= REQ_ACC_REDEEM) { AccountDone(req, status, body); return; }
+    if (req >= REQ_ACC_REG && req <= REQ_CODE) { AccountDone(req, status, body); return; }
     g_syncBusy = false;
     u32 now = Now();
     if (status <= 0) { g_syncStatus = L"連不上伺服器，稍後會再試"; g_nextSync = now + 60000; if (req == REQ_LINK || req == REQ_CREATE) Toast(L"連不上伺服器，請檢查網路"); g_linkAcct = false; return; }
@@ -1467,7 +1501,9 @@ static void FinishLoading() {
     g_nextEvent = Now() + 30000 + rand() % 30000;
     g_nextSpecial = Now() + 15000 + rand() % 20000;
 }
+#include "room_game.h"
 static void OnButton(int id) {
+    if (RoomOnButton(id)) return;
     switch (id) {
     case B_SHOP: g_ov = OV_SHOP; if (g_mode != GM_CASUAL && g_scene == SC_PLAY) g_paused = true; break;
     case B_STATS: g_ov = OV_STATS; break;
@@ -1502,7 +1538,8 @@ static void OnButton(int id) {
     case B_ACC_OUT: Logout(); break;
     case B_ACC_PIN: AccountPin(); break;
     case B_FORM_OK: FormSubmit(); break;
-    case B_FORM_BACK: g_form = FORM_NONE; break;
+    case B_FORM_BACK: if (g_form == FORM_CODE) g_ov = OV_SETTINGS; g_form = FORM_NONE; break;
+    case B_CODE: g_ov = OV_SYNC; FormOpen(FORM_CODE); break;
     case B_FORM_TAB: g_ff ^= 1; break;
     case B_FORM_F0: case B_FORM_F1: g_ff = id - B_FORM_F0; break;
     case B_FORM_SHIFT: g_fShift = !g_fShift; break;
@@ -1620,6 +1657,7 @@ static int Game_MouseDown(float lx, float ly) {
     int b = HitBtn(lx, ly);
     if (b >= 0) { g_pressBtn = b; return 0; }
     if (g_ov != OV_NONE) return 0;
+    if (g_scene == SC_ROOM) { RoomClick(lx, ly); return 0; }
     if (g_scene != SC_PLAY) return 1;
     u32 now = Now();
     if (g_mode == GM_CASUAL && S.hasBag) {
@@ -1700,6 +1738,7 @@ static int Game_MouseDown(float lx, float ly) {
 }
 static void Game_MouseMove(float lx, float ly) {
     g_mx = lx; g_my = ly; g_mouseIn = true;
+    RoomMouseMove(lx, ly);
     if (g_drag == DR_BAGPRESS && fabsf(lx - g_downX) + fabsf(ly - g_downY) > 3) {
         if (S.bagCount == 0) { Toast(L"袋子是空的，先撿點垃圾吧"); g_drag = DR_NONE; return; }
         if (P_Fullscreen()) { g_drag = DR_BAG_GAME; }
@@ -1746,9 +1785,10 @@ static bool Game_WantsHand(float lx, float ly) {
     return HitTrash(lx, ly) >= 0;
 }
 // 打字（電腦鍵盤、輸入法）：只有在登入／註冊／取名字的畫面才有用
-static void Game_Char(unsigned ch) { if (g_form != FORM_NONE) FormType(ch); }
+static void Game_Char(unsigned ch) { if (g_form != FORM_NONE) FormType(ch); else if (P_IsWeb()) RoomKey((int)ch); }
 static void Game_Key(int key) {   // 27 = Esc, 'P' = pause, 數字/Backspace/Enter 用在同步碼
     if (g_ov == OV_DEMOEND) return;
+    if (g_form == FORM_NONE && (!P_IsWeb() || key == 8 || key == 13 || key == 27) && RoomKey(key)) return;
     if (g_form != FORM_NONE) {
         if (key == 27) { g_form = FORM_NONE; return; }
         if (key == 8 || key == 9 || key == 13) { FormType((unsigned)key); return; }
@@ -1822,6 +1862,7 @@ static void Game_Update() {
     SyncTick();
     GlobalTick();
     if (g_scene != SC_LOADING) RankTick();
+    RoomUpdate();
     WheelUpdate();
     { static u32 lastX = 0; if (lastX == 0 || now - lastX > 5000) { lastX = now ? now : 1; g_xmas = LocalTm(time(nullptr))->tm_mon == 11; } }
     if (g_scene == SC_LOADING) { if (now - g_loadT0 >= LOAD_MS) FinishLoading(); return; }
@@ -2228,6 +2269,7 @@ static void RenderTitle(Canvas& c, float t, int frame) {
         u32 wc = ((Now() / 400) & 1) ? 0xd4a017 : 0xe08a1e;
         UIButton(c, 3, 16, 58, 28, L"今日轉盤！", B_WHEEL, wc);
     }
+    if (!P_IsDemo()) UIButton(c, LW - 58, 16, LW - 3, 28, InRoom() ? std::wstring(L"回到房間") : std::wstring(L"多人房間"), InRoom() ? B_ROOM_RETURN : B_ROOM, InRoom() && ((Now() / 500) & 1) ? 0x9a6ce0 : 0x7a5cd6);
     int bw = 38, bx = (LW - bw * 6 - 15) / 2;
     EnsureQuests();
     int qleft = 3 - (int)(((S.qDone >> 0) & 1) + ((S.qDone >> 1) & 1) + ((S.qDone >> 2) & 1));
@@ -2640,6 +2682,14 @@ static void RenderSettings(Canvas& c) {
     }
     y += 37;
     int bw2 = (x1 - x0 - 15) / 2;
+    if (!P_IsDemo()) {   // 帳號｜兌換碼｜更多
+        int bw3 = (x1 - x0 - 18) / 3;
+        UIButton(c, x0 + 6, y, x0 + 6 + bw3, y + 14, S.acct.empty() ? std::wstring(L"帳號：未登入") : L"帳號：" + FromUtf8(S.acct), B_SYNC, 0x1e9aa8);
+        UIButton(c, x0 + 9 + bw3, y, x0 + 9 + 2 * bw3, y + 14, L"兌換碼", B_CODE, 0xe08a1e);
+        if (!P_IsMobile()) UIButton(c, x1 - 6 - bw3, y, x1 - 6, y + 14, L"更多選項", B_MORE, 0x45526a);
+        else if (P_CanExit()) UIButton(c, x1 - 6 - bw3, y, x1 - 6, y + 14, L"離開遊戲", B_EXIT, 0xb03a3a);
+        return;
+    }
     UIButton(c, x0 + 6, y, x0 + 6 + bw2, y + 14, P_IsDemo() ? std::wstring(L"帳號（完整版）") : S.acct.empty() ? std::wstring(L"帳號：未登入") : L"帳號：" + FromUtf8(S.acct), B_SYNC, P_IsDemo() ? 0x7a5cd6 : 0x1e9aa8);
     if (P_IsDemo()) UIButton(c, x1 - 6 - bw2, y, x1 - 6, y + 14, L"下載完整版", B_DL, 0xe08a1e);
     if (!P_IsMobile()) UIButton(c, x1 - 6 - bw2, y, x1 - 6, y + 14, L"更多選項（視窗、開機）", B_MORE, 0x45526a);
@@ -2647,12 +2697,12 @@ static void RenderSettings(Canvas& c) {
 }
 static void RenderForm(Canvas& c) {
     int x0 = 4, x1 = LW - 4, y0 = 2, y1 = LH - 2;
-    OverlayFrame(c, x0, y0, x1, y1, g_form == FORM_LOGIN ? L"登入帳號" : g_form == FORM_REG ? L"註冊新帳號" : L"自己取名字");
-    int nf = g_form == FORM_NAME ? 1 : 2;
+    OverlayFrame(c, x0, y0, x1, y1, g_form == FORM_LOGIN ? L"登入帳號" : g_form == FORM_REG ? L"註冊新帳號" : g_form == FORM_CODE ? L"兌換碼" : L"自己取名字");
+    int nf = OneField() ? 1 : 2;
     bool blink = (Now() / 400) & 1;
     for (int f = 0; f < nf; f++) {
         int fy = y0 + 19 + f * 15, bx0 = x0 + 34, bx1 = x0 + 150;
-        Txt((float)x0 + 8, (float)fy, (float)bx0 - 2, (float)fy + 13, f == 1 ? L"密碼" : g_form == FORM_NAME ? L"名字" : L"帳號", 0xcfe8ff, F_SMALL, 1);
+        Txt((float)x0 + 8, (float)fy, (float)bx0 - 2, (float)fy + 13, f == 1 ? L"密碼" : g_form == FORM_NAME ? L"名字" : g_form == FORM_CODE ? L"兌換碼" : L"帳號", 0xcfe8ff, F_SMALL, 1);
         FillR(c, bx0, fy, bx1, fy + 13, 0x0b1220); Frame(c, bx0, fy, bx1, fy + 13, g_ff == f ? 0xffd23a : 0x45526a);
         g_btns.push_back({ bx0, fy, bx1, fy + 13, B_FORM_F0 + f });
         std::wstring shown = f == 1 ? std::wstring(g_fv[1].size(), L'*') : g_fv[f];
@@ -2662,6 +2712,7 @@ static void RenderForm(Canvas& c) {
     const wchar_t* hint[4] = { L"", L"", L"", L"" };
     if (g_form == FORM_REG) { hint[0] = L"帳號：3～16 個字"; hint[1] = L"英文小寫、數字、_"; hint[2] = L"密碼：至少 6 個字"; hint[3] = L"不要用其他網站的密碼"; }
     else if (g_form == FORM_LOGIN) { hint[0] = L"登入後會改用"; hint[1] = L"帳號裡的進度"; hint[2] = L"電腦、手機、網頁、"; hint[3] = L"Roblox 都一樣"; }
+    else if (g_form == FORM_CODE) { hint[0] = L"輸入官方公布的兌換碼"; hint[1] = L"英文會自動變大寫"; hint[2] = L"每個兌換碼每人只能用一次"; hint[3] = S.acct.empty() ? L"登入帳號後兌換更安全" : L"獎勵會存進你的帳號"; }
     else { hint[0] = L"最多 8 個字"; hint[1] = L"中文、英文、數字都可以"; hint[2] = P_IsMobile() ? L"中文請在電腦版輸入" : L"中文用電腦的輸入法打"; hint[3] = L"後面會自動加上 #編號"; }
     for (int i = 0; i < 4; i++) Txt((float)x0 + 156, (float)y0 + 19 + i * 8, (float)x1 - 6, (float)y0 + 27 + i * 8, hint[i], 0xb8c8e8, F_SMALL, 1);
     int kw = 22, gap = 2, kh = 13, ky = y0 + 53;
@@ -2681,7 +2732,7 @@ static void RenderForm(Canvas& c) {
     int by = y1 - 19;
     UIButton(c, x0 + 8, by, x0 + 58, by + 14, L"返回", B_FORM_BACK, 0x45526a);
     if (nf == 2) UIButton(c, LW / 2 - 30, by, LW / 2 + 30, by + 14, L"換下一格", B_FORM_TAB, 0x45526a);
-    UIButton(c, x1 - 68, by, x1 - 8, by + 14, g_form == FORM_REG ? L"註冊" : g_form == FORM_LOGIN ? L"登入" : L"確定", B_FORM_OK, 0x2e9e4f, !g_syncBusy, F_HUD);
+    UIButton(c, x1 - 68, by, x1 - 8, by + 14, g_form == FORM_REG ? L"註冊" : g_form == FORM_LOGIN ? L"登入" : g_form == FORM_CODE ? L"兌換" : L"確定", B_FORM_OK, 0x2e9e4f, !g_syncBusy, F_HUD);
     if (g_syncBusy) Txt((float)LW / 2 + 34, (float)by, (float)x1 - 70, (float)by + 14, L"連線中…", 0xffffff, F_SMALL);
 }
 static void RenderSync(Canvas& c) {   // 帳號
@@ -2827,6 +2878,7 @@ static void RenderCorePopup(Canvas& c) {
     else { Txt((float)x0 + 18, (float)y0 + 3, (float)x0 + w - 4, (float)y0 + 16, l1, 0xffffff, F_HUD, 1); Txt((float)x0 + 18, (float)y0 + 15, (float)x0 + w - 4, (float)y0 + 28, l2, 0xffffff, F_HUD, 1); }
 }
 
+#include "room_render.h"
 static void Game_Render(Canvas& c) {
     g_texts.clear(); g_btns.clear();
     u32 now = Now();
@@ -2837,6 +2889,7 @@ static void Game_Render(Canvas& c) {
     case SC_TITLE: RenderTitle(c, t, frame); DrawFX(c); break;
     case SC_PLAY: RenderPlay(c, t, frame); break;
     case SC_RESULT: RenderResult(c, t, frame); break;
+    case SC_ROOM: RenderRoom(c, t, frame); break;
     }
     switch (g_ov) {
     case OV_SHOP: RenderShop(c); break;
@@ -2851,6 +2904,7 @@ static void Game_Render(Canvas& c) {
     case OV_WHEEL: RenderWheel(c); break;
     case OV_RANK: RenderRank(c); break;
     case OV_NICK: RenderNick(c); break;
+    case OV_ROOM: RenderRoomLobby(c); break;
     default: break;
     }
     if (P_IsMobile()) RenderCorePopup(c);

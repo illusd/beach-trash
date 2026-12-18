@@ -102,6 +102,8 @@ static DWORD WINAPI HttpThread(LPVOID p) {
     if (!PostMessageW(g_hwnd, WM_APP_HTTP, 0, (LPARAM)r)) delete r;
     return 0;
 }
+// 多人房間：電腦版、手機版的連線在下一階段加上
+void P_Room(const std::string& cmd) { if (cmd.compare(0, 4, "open") == 0 || cmd.compare(0, 4, "join") == 0) Game_RoomEvent("error 這個版本還不能連線，請先用網頁版開房"); else if (cmd == "list") Game_RoomEvent("list\n"); }
 void P_Http(int id, const char* method, const std::string& path, const std::string& body, bool blocking) {
     HttpJob* j = new HttpJob{ id, method, path, body };
     if (blocking) { std::string out; int st = DoHttp(*j, out); delete j; Game_HttpDone(id, st, out); return; }
