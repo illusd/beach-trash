@@ -2682,7 +2682,7 @@ static void RenderSettings(Canvas& c) {
     }
     y += 37;
     int bw2 = (x1 - x0 - 15) / 2;
-    if (!P_IsDemo()) {   // 帳號｜兌換碼｜更多
+    if (!P_IsDemo()) {   // 帳號|兌換碼|更多
         int bw3 = (x1 - x0 - 18) / 3;
         UIButton(c, x0 + 6, y, x0 + 6 + bw3, y + 14, S.acct.empty() ? std::wstring(L"帳號：未登入") : L"帳號：" + FromUtf8(S.acct), B_SYNC, 0x1e9aa8);
         UIButton(c, x0 + 9 + bw3, y, x0 + 9 + 2 * bw3, y + 14, L"兌換碼", B_CODE, 0xe08a1e);

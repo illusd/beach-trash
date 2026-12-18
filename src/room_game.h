@@ -1,9 +1,9 @@
 // 多人房間：遊戲這邊的邏輯（被 core.h 引入；畫面在 room_render.h）
 // 網路由各平台的 P_Room 處理，結果用 Game_RoomEvent 傳回來：
 //   P_Room 指令（第一行是指令，後面是資料）
-//     "open\n<我的ID>\n<0|1 公開>\n<房名>"   開房        → "opened <房號>" 或 "error <原因>"
-//     "join\n<我的ID>\n<房號>"               加入        → "joined" / "error <原因>"
-//     "list"                                 公開房間列表 → "list\n房號\t房名\t人數\t上限..."
+//     "open\n<我的ID>\n<0|1 公開>\n<房名>"   開房        -> "opened <房號>" 或 "error <原因>"
+//     "join\n<我的ID>\n<房號>"               加入        -> "joined" / "error <原因>"
+//     "list"                                 公開房間列表 -> "list\n房號\t房名\t人數\t上限..."
 //     "send\n<對象ID 或 host>\n<訊息...>"    傳訊息
 //     "players\n<人數>"                      房主回報人數（給房間列表看）
 //     "close"                                房主關房 / "leave" 玩家離開
