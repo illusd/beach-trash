@@ -43,6 +43,11 @@ jobs:
       - uses: actions/checkout@v5
       - name: Install MinGW-w64
         run: sudo apt-get install -y --no-install-recommends g++-mingw-w64-x86-64-posix || (sudo apt-get update && sudo apt-get install -y --no-install-recommends g++-mingw-w64-x86-64-posix)
+      - name: Cache WebRTC library
+        uses: actions/cache@v4
+        with:
+          path: build/rtc
+          key: rtc-windows-${{ hashFiles('tools/build_rtc.sh') }}
       - name: Build
         run: ./build_windows.sh
       - uses: actions/upload-artifact@v4
@@ -60,6 +65,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Cache WebRTC library
+        uses: actions/cache@v4
+        with:
+          path: build/rtc
+          key: rtc-android-${{ hashFiles('tools/build_rtc.sh') }}
       - name: Check font covers all text
         run: |
           pip install fonttools

@@ -21,6 +21,7 @@
 #include <mutex>
 #include "../core.h"
 #include "../audio.h"
+#include "../net/rtc_room.h"
 
 static const wchar_t* APP_NAME = L"BeachTrash";
 static const wchar_t* RUN_KEY = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
@@ -102,15 +103,23 @@ static DWORD WINAPI HttpThread(LPVOID p) {
     if (!PostMessageW(g_hwnd, WM_APP_HTTP, 0, (LPARAM)r)) delete r;
     return 0;
 }
-// 多人房間：電腦版、手機版的連線在下一階段加上
-void P_Room(const std::string& cmd) { if (cmd.compare(0, 4, "open") == 0 || cmd.compare(0, 4, "join") == 0) Game_RoomEvent("error 這個版本還不能連線，請先用網頁版開房"); else if (cmd == "list") Game_RoomEvent("list\n"); }
+// ---------------------------------------------------------------- 多人房間（原生 WebRTC，跟網頁版同一套配對）
+static int RoomHttp(const std::string& method, const std::string& path, const std::string& body, std::string& out) {
+    HttpJob j{ 0, method, path, body };
+    return DoHttp(j, out);
+}
+void P_Room(const std::string& cmd) { rtcroom::Cmd(cmd); }
+static void DrainRoom() { std::string ev; while (rtcroom::Poll(ev)) Game_RoomEvent(ev); }
+static bool g_exitAfterRoom = false;   // 房主按結束時房裡還有人：先藏到系統匣，房間沒人了再真的結束
+static bool RoomKeepsRunning() { return rtcroom::Hosting() && g_rHost && g_rHost->Online() > 1; }
 void P_Http(int id, const char* method, const std::string& path, const std::string& body, bool blocking) {
     HttpJob* j = new HttpJob{ id, method, path, body };
     if (blocking) { std::string out; int st = DoHttp(*j, out); delete j; Game_HttpDone(id, st, out); return; }
     HANDLE t = CreateThread(NULL, 0, HttpThread, j, 0, NULL);
     if (t) CloseHandle(t); else { delete j; Game_HttpDone(id, 0, ""); }
 }
-void P_Exit() { DestroyWindow(g_hwnd); }
+static void RequestExit();
+void P_Exit() { RequestExit(); }
 
 static std::wstring DataDir() {
     wchar_t p[MAX_PATH] = { 0 };
@@ -221,13 +230,26 @@ static void TrayAdd() {
 }
 static void ApplyZ();
 static void ShowMain() {
-    g_visible = true;
+    g_visible = true; g_exitAfterRoom = false;
     ShowWindow(g_hwnd, IsIconic(g_hwnd) ? SW_RESTORE : SW_SHOW);
     SetForegroundWindow(g_hwnd);
     ApplyZ();
     InvalidateRect(g_hwnd, NULL, FALSE);
 }
 static void HideMain() { ShowWindow(g_hwnd, SW_HIDE); ShowWindow(g_ghost, SW_HIDE); g_visible = false; SaveNow(); }
+static void RequestExit() {
+    if (!RoomKeepsRunning()) { DestroyWindow(g_hwnd); return; }
+    // 房裡還有其他人：房間繼續在這台電腦的背景開著，大家都走了（或投票關房）才結束
+    if (g_rHost) g_rHost->HostToBackground(Now());
+    g_exitAfterRoom = true;
+    HideMain();
+    NOTIFYICONDATAW n = g_nid; n.uFlags = NIF_INFO | NIF_TIP;
+    wcscpy(n.szTip, L"海灘撿瓶子：多人房間還開著");
+    wcscpy(n.szInfoTitle, L"多人房間還開著");
+    wcscpy(n.szInfo, L"房裡還有人在玩，房間會在背景繼續開著；大家都離開後會自動關閉。點這個圖示可以回到遊戲。");
+    n.dwInfoFlags = NIIF_INFO;
+    Shell_NotifyIconW(NIM_MODIFY, &n);
+}
 
 // ---------------------------------------------------------------- 開機自動啟動
 static bool GetAutostart() {
@@ -573,7 +595,7 @@ void P_ShowMenu() {
     case ID_AUTOSTART: SetAutostart(!GetAutostart()); break;
     case ID_AUTOCASUAL: S.autoCasual = !S.autoCasual; g_dirty = true; break;
     case ID_RESETPOS: { int x, y; DefaultPos(&x, &y); SetWindowPos(g_hwnd, NULL, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); S.winx = x; S.winy = y; g_dirty = true; break; }
-    case ID_EXIT: DestroyWindow(g_hwnd); break;
+    case ID_EXIT: RequestExit(); break;
     }
 }
 
@@ -624,7 +646,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             POINT p; GetCursorPos(&p); SetForegroundWindow(h);
             int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, p.x, p.y, 0, h, NULL);
             PostMessageW(h, WM_NULL, 0, 0); DestroyMenu(m);
-            if (cmd == ID_SHOW) ShowMain(); else if (cmd == ID_HIDE) HideMain(); else if (cmd == ID_EXIT) DestroyWindow(h);
+            if (cmd == ID_SHOW) ShowMain(); else if (cmd == ID_HIDE) HideMain(); else if (cmd == ID_EXIT) RequestExit();
         }
         return 0;
     case WM_MOUSEACTIVATE: return (S.zmode == 2 && !g_fs) ? MA_NOACTIVATE : MA_ACTIVATE;
@@ -632,7 +654,9 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         if (S.zmode == 2 && !g_fs) { WINDOWPOS* wp = (WINDOWPOS*)l; wp->hwndInsertAfter = HWND_BOTTOM; wp->flags &= ~SWP_NOZORDER; }
         break;
     case WM_TIMER: {
+        DrainRoom();
         Game_Update();
+        if (g_exitAfterRoom && !InRoom()) { DestroyWindow(h); return 0; }
         u32 now = GetTickCount();
         if (g_dirty && now - g_lastSave > 5000) { SaveNow(); g_lastSave = now; }
         if (IsWindowVisible(h)) InvalidateRect(h, NULL, FALSE);
@@ -718,6 +742,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return 0;
     case WM_QUERYENDSESSION: SaveNow(); Game_SyncFlush(); return TRUE;
     case WM_DESTROY:
+        rtcroom::Shutdown();   // 房主：通知伺服器關房
         SaveNow();
         Game_SyncFlush();
         Shell_NotifyIconW(NIM_DELETE, &g_nid);
@@ -779,6 +804,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, PWSTR, int) {
     g_measDC = CreateCompatibleDC(NULL);
     g_customBg = LoadCustomBackground();
     Game_Init();
+    rtcroom::Init(RoomHttp);
 
     WNDCLASSEXW wc = { sizeof(wc) };
     wc.lpfnWndProc = WndProc; wc.hInstance = hi; wc.lpszClassName = L"BeachTrashWidget";

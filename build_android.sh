@@ -25,20 +25,30 @@ for pair in arm64-v8a:aarch64-linux-android armeabi-v7a:armv7a-linux-androideabi
   abi="${pair%%:*}"; triple="${pair##*:}"
   echo "== $abi"
   mkdir -p "$OUT/obj/$abi" "$OUT/apk/lib/$abi"
+  ANDROID_NDK_HOME="$NDK" "$ROOT/tools/build_rtc.sh" android "$abi"   # 多人房間用的 WebRTC 函式庫
+  RTC="$ROOT/build/rtc/android-$abi"
   "$TC/${triple}${API}-clang" -c -O2 -fPIC -I"$GLUE" "$GLUE/android_native_app_glue.c" -o "$OUT/obj/$abi/glue.o"
   "$TC/${triple}${API}-clang++" -std=c++17 -O2 -fPIC -Wall -Wno-unused-function -Wno-unused-variable -Wno-sign-compare \
-      -I"$GLUE" -c "$ROOT/src/android/android_main.cpp" -o "$OUT/obj/$abi/main.o"
+      -DRTC_STATIC -I"$RTC/include" -I"$GLUE" -c "$ROOT/src/android/android_main.cpp" -o "$OUT/obj/$abi/main.o"
   "$TC/${triple}${API}-clang++" -shared -o "$OUT/apk/lib/$abi/libbeachtrash.so" \
       "$OUT/obj/$abi/main.o" "$OUT/obj/$abi/glue.o" \
+      "$RTC/lib/libdatachannel-static.a" "$RTC/lib/libjuice-static.a" "$RTC/lib/libusrsctp.a" \
+      "$RTC/lib/libmbedtls.a" "$RTC/lib/libmbedx509.a" "$RTC/lib/libmbedcrypto.a" "$RTC/lib/libeverest.a" "$RTC/lib/libp256m.a" \
       -landroid -llog -laaudio -static-libstdc++ -u ANativeActivity_onCreate \
       -Wl,-z,max-page-size=16384 -Wl,--gc-sections -s
 done
+
+# 前景服務（多人房間房主在背景時用）：一個小小的 Java 類別
+mkdir -p "$OUT/java" "$OUT/dex"
+javac -encoding UTF-8 --release 8 -cp "$PLAT/android.jar" -d "$OUT/java" $(find "$ROOT/src/android/java" -name '*.java') 2>&1 | grep -v "warning: \[options\]" || true
+"$BT/d8" --release --min-api $API --lib "$PLAT/android.jar" --output "$OUT/dex" $(find "$OUT/java" -name '*.class')
+cp "$OUT/dex/classes.dex" "$OUT/apk/"
 
 "$BT/aapt2" compile --dir "$ROOT/src/android/res" -o "$OUT/res.zip"
 "$BT/aapt2" link -o "$OUT/base.apk" -I "$PLAT/android.jar" \
   --manifest "$ROOT/src/android/AndroidManifest.xml" -A "$ROOT/src/android/assets" "$OUT/res.zip" \
   --min-sdk-version $API --target-sdk-version 34 --version-code "$VERSION_CODE" --version-name "$VERSION_NAME"
-(cd "$OUT/apk" && zip -qr "$OUT/base.apk" lib)
+(cd "$OUT/apk" && zip -qr "$OUT/base.apk" lib classes.dex)
 "$BT/zipalign" -p -f 4 "$OUT/base.apk" "$OUT/aligned.apk"
 
 KS="${KEYSTORE:-$OUT/debug.keystore}"

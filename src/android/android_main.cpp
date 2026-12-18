@@ -5,6 +5,7 @@
 #include <android/window.h>
 #include <android/asset_manager.h>
 #include <android/log.h>
+#include <android/api-level.h>
 #include <aaudio/AAudio.h>
 #include <time.h>
 #include <unistd.h>
@@ -15,6 +16,7 @@
 #include "../core.h"
 #include "../softrender.h"
 #include "../audio.h"
+#include "../net/rtc_room.h"
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "BeachTrash", __VA_ARGS__)
 
@@ -90,8 +92,48 @@ static int JniHttp(const std::string& method, const std::string& url, const std:
     vm->DetachCurrentThread();
     return status;
 }
-// 多人房間：電腦版、手機版的連線在下一階段加上
-void P_Room(const std::string& cmd) { if (cmd.compare(0, 4, "open") == 0 || cmd.compare(0, 4, "join") == 0) Game_RoomEvent("error 這個版本還不能連線，請先用網頁版開房"); else if (cmd == "list") Game_RoomEvent("list\n"); }
+// ---------------------------------------------------------------- 多人房間（原生 WebRTC，跟網頁版同一套配對）
+static int RoomHttp(const std::string& method, const std::string& path, const std::string& body, std::string& out) {
+    return JniHttp(method, std::string(API_BASE) + path, body, out);
+}
+void P_Room(const std::string& cmd) { rtcroom::Cmd(cmd); }
+static void DrainRoom() { std::string ev; while (rtcroom::Poll(ev)) Game_RoomEvent(ev); }
+static bool RoomKeepsRunning() { return rtcroom::Hosting() && g_rHost && g_rHost->Online() > 1; }
+static bool g_exitAfterRoom = false, g_roomSvc = false, g_askedNotify = false;
+// 房主時開前景服務（通知列），切到背景房間也不會被系統停掉
+static void RoomService(bool on) {
+    JavaVM* vm = g_app->activity->vm; JNIEnv* e = nullptr;
+    if (vm->AttachCurrentThread(&e, nullptr) != JNI_OK || !e) return;
+    e->PushLocalFrame(32);
+    do {
+        jobject act = g_app->activity->clazz;
+        jclass cAct = e->GetObjectClass(act);
+        if (on && !g_askedNotify && android_get_device_api_level() >= 33) {   // Android 13 以上要先問能不能顯示通知
+            g_askedNotify = true;
+            jobjectArray perms = e->NewObjectArray(1, e->FindClass("java/lang/String"), e->NewStringUTF("android.permission.POST_NOTIFICATIONS"));
+            e->CallVoidMethod(act, e->GetMethodID(cAct, "requestPermissions", "([Ljava/lang/String;I)V"), perms, 7); JEx(e);
+        }
+        jobject loader = e->CallObjectMethod(act, e->GetMethodID(cAct, "getClassLoader", "()Ljava/lang/ClassLoader;")); if (JEx(e) || !loader) break;
+        jclass cLoader = e->FindClass("java/lang/ClassLoader");
+        jclass cSvc = (jclass)e->CallObjectMethod(loader, e->GetMethodID(cLoader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;"),
+                                                  e->NewStringUTF("io.github.illusd.beachtrash.RoomService")); if (JEx(e) || !cSvc) break;
+        jclass cIntent = e->FindClass("android/content/Intent");
+        jobject intent = e->NewObject(cIntent, e->GetMethodID(cIntent, "<init>", "(Landroid/content/Context;Ljava/lang/Class;)V"), act, cSvc); if (JEx(e)) break;
+        if (on) e->CallObjectMethod(act, e->GetMethodID(cAct, "startForegroundService", "(Landroid/content/Intent;)Landroid/content/ComponentName;"), intent);
+        else e->CallBooleanMethod(act, e->GetMethodID(cAct, "stopService", "(Landroid/content/Intent;)Z"), intent);
+        JEx(e);
+    } while (0);
+    e->PopLocalFrame(nullptr);
+    vm->DetachCurrentThread();
+}
+static void MoveToBack() {
+    JavaVM* vm = g_app->activity->vm; JNIEnv* e = nullptr;
+    if (vm->AttachCurrentThread(&e, nullptr) != JNI_OK || !e) return;
+    jobject act = g_app->activity->clazz; jclass c = e->GetObjectClass(act);
+    e->CallBooleanMethod(act, e->GetMethodID(c, "moveTaskToBack", "(Z)Z"), JNI_TRUE); JEx(e);
+    e->DeleteLocalRef(c);
+    vm->DetachCurrentThread();
+}
 void P_Http(int id, const char* method, const std::string& path, const std::string& body, bool) {
     std::string m = method, url = std::string(API_BASE) + path;
     std::thread([id, m, url, body]() {
@@ -111,7 +153,16 @@ void P_BeginGhost() {}
 void P_MoveGhost() {}
 int  P_EndGhost() { return 1; }
 void P_ShowMenu() {}
-void P_Exit() { if (g_app) ANativeActivity_finish(g_app->activity); }
+void P_Exit() {
+    if (!g_app) return;
+    if (RoomKeepsRunning()) {   // 房裡還有人：房間在背景繼續開著，大家都走了再真的結束
+        g_rHost->HostToBackground(Now());
+        g_exitAfterRoom = true;
+        MoveToBack();
+        return;
+    }
+    ANativeActivity_finish(g_app->activity);
+}
 
 static std::string SavePath() { return std::string(g_app->activity->internalDataPath) + "/save2.txt"; }
 void P_SaveFile(const std::string& data) {
@@ -212,7 +263,7 @@ static void OnCmd(android_app* app, int32_t cmd) {
         if (g_window) ANativeWindow_setBuffersGeometry(g_window, 0, 0, WINDOW_FORMAT_RGBX_8888);
         break;
     case APP_CMD_TERM_WINDOW: g_window = nullptr; break;
-    case APP_CMD_RESUME: g_resumed = true; g_visible = true; AudioStart(); break;
+    case APP_CMD_RESUME: g_resumed = true; g_visible = true; g_exitAfterRoom = false; AudioStart(); break;
     case APP_CMD_PAUSE: g_resumed = false; g_visible = false; SaveNow(); Game_SyncFlush(); AudioStop(); break;
     case APP_CMD_GAINED_FOCUS: g_nextSync = 0; break;
     case APP_CMD_SAVE_STATE: case APP_CMD_STOP: SaveNow(); break;
@@ -241,20 +292,31 @@ void android_main(android_app* app) {
     srand((unsigned)time(nullptr) ^ Now());
     LoadFont();
     Game_Init();
+    rtcroom::Init(RoomHttp);
     u32 lastSave = Now();
+    auto quit = [&]() { if (g_roomSvc) RoomService(false); rtcroom::Shutdown(); SaveNow(); AudioStop(); };
     for (;;) {
         int events; android_poll_source* src;
-        int timeout = (g_window && g_resumed) ? 0 : -1;
+        // 在房間裡（尤其是房主）切到背景也要繼續跑，每 0.1 秒更新一次
+        auto idleWait = [&]() { return (g_window && g_resumed) ? 0 : (InRoom() ? 100 : -1); };
+        int timeout = idleWait();
         while (ALooper_pollOnce(timeout, nullptr, &events, (void**)&src) >= 0) {
             if (src) src->process(app, src);
-            if (app->destroyRequested) { SaveNow(); AudioStop(); return; }
-            timeout = (g_window && g_resumed) ? 0 : -1;
+            if (app->destroyRequested) { quit(); return; }
+            timeout = idleWait();
         }
-        if (app->destroyRequested) { SaveNow(); AudioStop(); return; }
+        if (app->destroyRequested) { quit(); return; }
         DrainHttp();
-        if (!(g_window && g_resumed)) continue;
+        bool host = rtcroom::Hosting();
+        if (host != g_roomSvc) { g_roomSvc = host; RoomService(host); }
+        if (!(g_window && g_resumed)) {
+            if (InRoom()) { DrainRoom(); Game_Update(); }
+            if (g_exitAfterRoom && !InRoom()) { g_exitAfterRoom = false; ANativeActivity_finish(app->activity); }
+            continue;
+        }
         u32 t0 = Now();
         DrainHttp();
+        DrainRoom();
         Game_Update();
         if (g_dirty && t0 - lastSave > 5000) { SaveNow(); lastSave = t0; }
         DrawFrame();
