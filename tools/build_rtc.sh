@@ -17,7 +17,7 @@ if [ ! -d "$SRC/mbedtls" ]; then
 fi
 
 TARGET="${1:-windows}"
-CM=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON)
+CM=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_POLICY_VERSION_MINIMUM=3.5)
 if [ "$TARGET" = windows ]; then
   OUT="$ROOT/build/rtc/windows"
   CM+=(-DCMAKE_SYSTEM_NAME=Windows -DCMAKE_C_COMPILER=x86_64-w64-mingw32-gcc -DCMAKE_CXX_COMPILER=x86_64-w64-mingw32-g++
