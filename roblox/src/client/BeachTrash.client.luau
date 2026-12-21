@@ -348,7 +348,10 @@ nameBox.FocusLost:Connect(function(enter) if enter then G.FormSubmit() end end)
 local function UpdateNameBox()
 	local r = G.textBoxRect
 	if r then
-		if not boxShown then nameBox.Text = G.fv[0] or ""; boxShown = true end
+		if not boxShown then
+			nameBox.Text = G.fv[0] or ""; boxShown = true
+			nameBox.PlaceholderText = G.form == G.FORM_CODE and "點這裡輸入兌換碼" or "點這裡打名字"
+		end
 		nameBox.Position = UDim2.fromOffset(ox + r[1] * scale, oy + r[2] * scale)
 		nameBox.Size = UDim2.fromOffset((r[3] - r[1]) * scale, (r[4] - r[2]) * scale)
 		nameBox.TextSize = math.max(8, math.round(G.FONT_PX[1] * scale))
