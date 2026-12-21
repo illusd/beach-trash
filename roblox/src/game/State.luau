@@ -39,7 +39,7 @@ function G.NewSave()
 		syncCode = "", devId = 0, syncSeen = 0,
 		rankOk = 0, rankKey = 0, rankIdLast = 0, rankOld = 0,
 		dolphins = 0, stars = 0, barrels = 0, gifts = 0, globalPend = 0, facts = 0,
-		wheelDay = 0, turtles = 0, chests = 0, bestSort = 0, fevers = 0, nickA = -1, nickB = -1, bagSkin = 0, skinsOwned = 1,
+		more = 0, moreN = 0, wheelDay = 0, turtles = 0, chests = 0, bestSort = 0, fevers = 0, nickA = -1, nickB = -1, bagSkin = 0, skinsOwned = 1,
 		acct = "", nickName = "", auntieUntil = 0,   -- 帳號名稱、自己取的名字、打掃阿姨做到幾點（秒）
 	}
 end
@@ -164,8 +164,11 @@ function G.PickType()
 	end
 	return 0
 end
+-- 垃圾超多模式只在悠閒沙灘（各種挑戰還是 50 個）
+function G.MoreOn() return G.S.more ~= 0 and (G.mode == G.GM_CASUAL or G.scene ~= G.SC_PLAY) end
+function G.BeachMax() return G.MoreOn() and G.MORE_MAX or G.BEACH_MAX end
 function G.SpawnTrash(shore)
-	if #G.trash >= G.BEACH_MAX then return false end
+	if #G.trash >= G.BeachMax() then return false end
 	local t = { type = G.PickType() }
 	t.lying = G.TD[t.type].rot and (rand() % 100) < 60
 	t.flip = (rand() % 2) == 1
@@ -195,7 +198,7 @@ local SAVE_KEYS = {
 	{ "bestNoLoss", "bestNoLoss" }, { "musicOff", "musicOff" }, { "themeAuto", "themeAuto" }, { "devId", "devId" }, { "syncSeen", "syncSeen" },
 	{ "rankOk", "rankOk" }, { "rankKey", "rankKey" }, { "rankIdLast", "rankIdLast" }, { "rankOld", "rankOld" },
 	{ "dolphins", "dolphins" }, { "stars", "stars" }, { "barrels", "barrels" }, { "gifts", "gifts" }, { "globalPend", "globalPend" }, { "facts", "facts" },
-	{ "wheelDay", "wheelDay" }, { "turtles", "turtles" }, { "chests", "chests" }, { "bestSort", "bestSort" }, { "fevers", "fevers" },
+	{ "wheelDay", "wheelDay" }, { "turtles", "turtles" }, { "chests", "chests" }, { "bestSort", "bestSort" }, { "fevers", "fevers" }, { "more", "more" }, { "moreN", "moreN" },
 	{ "nickA", "nickA" }, { "nickB", "nickB" }, { "bagSkin", "bagSkin" }, { "skinsOwned", "skinsOwned" },
 }
 local KEY_AUNTIE = { "auntie", "auntieUntil" }
@@ -220,7 +223,8 @@ function G.Serialize()
 	table.insert(out, "found=" .. table.concat(f) .. "\n")
 	local L = ((G.scene == G.SC_PLAY and G.mode ~= G.GM_CASUAL) or G.scene == G.SC_RESULT) and G.casualBackup or G.trash
 	local ts = {}
-	for _, t in ipairs(L) do
+	for i, t in ipairs(L) do
+		if i > G.BEACH_MAX then break end   -- 超多模式只存 50 個（存檔和同步才不會太大）
 		table.insert(ts, string.format("%d,%d,%d,%d,%d,%d,%d;", t.type, t.x, t.y, t.lying and 1 or 0, t.flip and 1 or 0, t.y0, t.age))
 	end
 	table.insert(out, "trash=" .. table.concat(ts) .. "\n")
@@ -738,6 +742,21 @@ function G.FormSubmit()
 		if G.syncBusy then return end
 		local code = G.CleanCode(G.fv[0])
 		if #code < 3 then G.Toast("請輸入兌換碼"); G.P_Beep(2); return end
+		if code == "MORE" or code == "LESS" then   -- 垃圾超多模式開關（不用連網）
+			local on = code == "MORE"
+			if on == (G.S.more ~= 0) then
+				G.Toast(on and "已經是垃圾超多模式了（輸入 LESS 恢復）" or "現在就是一般模式"); G.form = G.FORM_NONE; G.ov = G.OV_NONE; return
+			end
+			G.S.more = on and 1 or 0
+			if not on then   -- 恢復一般：沙灘留 50 個
+				while #G.trash > G.BEACH_MAX do table.remove(G.trash) end
+				while #G.casualBackup > G.BEACH_MAX do table.remove(G.casualBackup) end
+			end
+			G.form = G.FORM_NONE; G.ov = G.OV_NONE; G.SaveNow(); G.P_Beep(1)
+			G.P_Popup(on and "垃圾超多模式開啟！沙灘最多 10000 個、每 0.001 秒沖上一個、螃蟹變多；每 10 件垃圾 2 元，流走不扣錢。輸入 LESS 恢復"
+				or "已恢復一般模式：沙灘最多 50 個、垃圾原本的價錢")
+			return
+		end
 		G.syncBusy = true
 		G.P_Http(G.REQ_CODE, "POST", "/api/redeem", code .. "\n" .. G.RedeemWho(), false)
 		return
@@ -935,7 +954,7 @@ function G.Discard()
 	if not S.hasBag or S.bagCount == 0 then G.Toast("袋子是空的，先撿點垃圾吧"); return end
 	local full = S.bagCount >= S.capacity
 	local mult = (1 + 0.1 * S.upValue + (S.bagSkin == 4 and 0.05 or 0)) * (full and 1.2 or 1)
-	local reward = max(1, lround(S.bagValue * mult))
+	local reward = G.MoreOn() and S.bagValue or max(1, lround(S.bagValue * mult))   -- 超多模式：10 件 2 元，不加成
 	S.money = S.money + reward; S.earned = S.earned + reward; S.discards = S.discards + 1
 	S.hasBag = false; S.bagCount = 0; S.bagValue = 0
 	G.P_Popup(WF("已丟棄，賺取%d元", reward))
@@ -956,6 +975,21 @@ function G.Collect(t, byAuto)
 	local golden = now < G.goldenUntil and G.mode == G.GM_CASUAL
 	local fever = now < G.feverUntil
 	local val = d.value * ((golden and 2 or 1) + (fever and 1 or 0))
+	if G.mode == G.GM_CASUAL and G.MoreOn() then   -- 垃圾超多模式：每 10 件 2 元（每 5 件 1 元），沒有連擊、漂流瓶獎金、任務
+		S.moreN = S.moreN + 1
+		S.bagCount = S.bagCount + 1
+		if S.moreN % 5 == 0 then S.bagValue = S.bagValue + 1 end
+		if #G.flies < 40 then table.insert(G.flies, { type = t.type, lying = t.lying, flip = t.flip, sx = cx, sy = cy, t0 = now }) end
+		if not byAuto and #G.parts < 400 then G.Burst(cx, cy, 0xffffff, 3) end
+		if not byAuto and S.moreN % 4 == 0 then G.P_Beep(3) end
+		if S.found[t.type] == 0 then G.Float(cx, cy - 14, "圖鑑新增：" .. d.name, 0x9fffb0, G.F_SMALL) end
+		S.found[t.type] = S.found[t.type] + 1
+		S.picked = S.picked + 1
+		if S.moreN % 10 == 0 then S.globalPend = S.globalPend + 1; G.AddXp(1) end
+		if S.bagCount >= S.capacity and not byAuto then G.Toast("裝滿了！拖到資源回收筒丟掉（現在丟也可以）", 3000) end
+		G.dirty = true
+		return
+	end
 	if not byAuto then
 		G.combo = (now - G.lastPickT <= 1200) and G.combo + 1 or 1
 		G.lastPickT = now

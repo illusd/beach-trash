@@ -412,6 +412,7 @@ end
 
 -- ================================================================ 漂流 / 主題
 function G.LoseToSea(t)
+	if G.MoreOn() then return end   -- 垃圾超多模式：流走不扣錢
 	local S = G.S
 	local w = G.SprW(G.TD[t.type].spr, t.lying)
 	local cx = t.x + w / 2
@@ -511,11 +512,17 @@ function G.Game_Update()
 	if casualSim then
 		local d = min(dt, 1000)
 		G.casualAcc = G.casualAcc + d
-		while true do   -- 沙灘垃圾少的時候沖得更快
-			local iv = #G.trash < G.CASUAL_FAST_BELOW and G.CASUAL_FAST_MS or G.CASUAL_SPAWN_MS
+		local more = G.MoreOn()
+		while true do   -- 沙灘垃圾少的時候沖得更快；超多模式每 0.001 秒一個
+			local iv = more and G.MORE_SPAWN_MS or (#G.trash < G.CASUAL_FAST_BELOW and G.CASUAL_FAST_MS or G.CASUAL_SPAWN_MS)
 			if G.casualAcc < iv then break end
 			G.casualAcc = G.casualAcc - iv
-			G.SpawnTrash()
+			if not G.SpawnTrash() and more then G.casualAcc = 0; break end
+		end
+		-- 超多模式：螃蟹變多
+		if more and G.scene == G.SC_PLAY and G.ov == G.OV_NONE and now >= G.nextCrabT and #G.crabs < 14 then
+			table.insert(G.crabs, { x = 20 + rand() % 150, y = 90 + rand() % 40, dir = (rand() % 2 == 1) and 1 or -1, born = now, flee = false })
+			G.nextCrabT = now + 2500 + rand() % 3500
 		end
 		if auntOn then G.AuntieUpdate(d / 1000) end
 		G.DriftTrash(d)

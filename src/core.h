@@ -44,6 +44,8 @@ std::string P_LoadFile();
 // ================================================================ 設定
 static const int LW = 256, LH = 144;
 static const int BEACH_MAX = 50;
+static const int MORE_MAX = 10000;   // 兌換碼 MORE：垃圾超多模式（輸入 LESS 恢復）
+static const u32 MORE_SPAWN_MS = 1;
 static const u32 CASUAL_SPAWN_MS = 1500, CASUAL_FAST_MS = 600, CASUAL_FAST_BELOW = 15, CASUAL_MIN_ON_ENTER = 12;
 static const int BASE_CAP = 50, UPGRADE_COST = 50, UPGRADE_ADD = 6;
 static const int BAG_CX = 236, BAG_BOTTOM = 140;
@@ -500,7 +502,7 @@ struct SaveData {
     std::string syncCode; unsigned devId = 0; long long syncSeen = 0;
     unsigned rankOk = 0, rankKey = 0, rankIdLast = 0, rankOld = 0;
     int dolphins = 0, stars = 0, barrels = 0, gifts = 0, globalPend = 0; unsigned facts = 0;
-    int wheelDay = 0, turtles = 0, chests = 0, bestSort = 0, fevers = 0, nickA = -1, nickB = -1, bagSkin = 0; unsigned skinsOwned = 1;
+    int more = 0, moreN = 0, wheelDay = 0, turtles = 0, chests = 0, bestSort = 0, fevers = 0, nickA = -1, nickB = -1, bagSkin = 0; unsigned skinsOwned = 1;
     std::string acct, nickName; long long auntieUntil = 0;   // 帳號名稱、自己取的名字（UTF-8）、打掃阿姨做到幾點（秒）
 } S;
 
@@ -603,10 +605,13 @@ static int PickType() {
     for (int i = 0; i < NT; i++) { if (r < w[i]) return i; r -= w[i]; }
     return 0;
 }
+// 垃圾超多模式只在悠閒沙灘（各種挑戰還是 50 個）
+static bool MoreOn() { return S.more && (g_mode == GM_CASUAL || g_scene != SC_PLAY); }
+static int BeachMax() { return MoreOn() ? MORE_MAX : BEACH_MAX; }
 static bool SpawnTrash(bool shore);
 static void SpawnTrashN(int n) { for (int i = 0; i < n; i++) SpawnTrash(true); }
 static bool SpawnTrash(bool shore = false) {
-    if ((int)g_trash.size() >= BEACH_MAX) return false;
+    if ((int)g_trash.size() >= BeachMax()) return false;
     Trash t; t.type = PickType();
     t.lying = TD[t.type].rot && (rand() % 100) < 60;
     t.flip = rand() & 1;
@@ -637,7 +642,7 @@ static std::string Serialize() {
     kv("size", S.sizeLevel); kv("zmode", S.zmode); kv("x", S.winx); kv("y", S.winy); kv("autoCasual", S.autoCasual); kv("mute", S.mute); kv("last", S.last); kv("qDay", S.qDay); kv("qDone", S.qDone); kv("theme", S.theme); kv("themesOwned", S.themesOwned); kv("upNet", S.upNet); kv("lost", S.lost); kv("bestNoLoss", S.bestNoLoss); kv("musicOff", S.musicOff); kv("themeAuto", S.themeAuto); kv("devId", S.devId); kv("syncSeen", S.syncSeen);
     kv("rankOk", S.rankOk); kv("rankKey", S.rankKey); kv("rankIdLast", S.rankIdLast); kv("rankOld", S.rankOld);
     kv("dolphins", S.dolphins); kv("stars", S.stars); kv("barrels", S.barrels); kv("gifts", S.gifts); kv("globalPend", S.globalPend); kv("facts", S.facts);
-    kv("wheelDay", S.wheelDay); kv("turtles", S.turtles); kv("chests", S.chests); kv("bestSort", S.bestSort); kv("fevers", S.fevers);
+    kv("wheelDay", S.wheelDay); kv("turtles", S.turtles); kv("chests", S.chests); kv("bestSort", S.bestSort); kv("fevers", S.fevers); kv("more", S.more); kv("moreN", S.moreN);
     kv("nickA", S.nickA); kv("nickB", S.nickB); kv("bagSkin", S.bagSkin); kv("skinsOwned", S.skinsOwned);
     s += "sync=" + S.syncCode + "\n";
     s += "acct=" + S.acct + "\n"; s += "nick=" + S.nickName + "\n"; kv("auntie", S.auntieUntil);
@@ -645,7 +650,8 @@ static std::string Serialize() {
     s += "found="; for (int i = 0; i < NT; i++) { snprintf(b, sizeof(b), "%d,", S.found[i]); s += b; } s += "\n";
     s += "trash=";
     const std::vector<Trash>& L = (g_scene == SC_PLAY && g_mode != GM_CASUAL) || g_scene == SC_RESULT ? g_casualBackup : g_trash;
-    for (auto& t : L) { snprintf(b, sizeof(b), "%d,%d,%d,%d,%d,%d,%u;", t.type, t.x, t.y, t.lying ? 1 : 0, t.flip ? 1 : 0, t.y0, t.age); s += b; }
+    int saved = 0;   // 垃圾超多模式只存 50 個（存檔和雲端同步才不會太大），其他的幾秒就會再沖上來
+    for (auto& t : L) { if (++saved > BEACH_MAX) break; snprintf(b, sizeof(b), "%d,%d,%d,%d,%d,%d,%u;", t.type, t.x, t.y, t.lying ? 1 : 0, t.flip ? 1 : 0, t.y0, t.age); s += b; }
     s += "\n";
     return s;
 }
@@ -691,7 +697,7 @@ static bool Deserialize(const std::string& data) {
         LD("size", sizeLevel); LD("zmode", zmode); LD("x", winx); LD("y", winy); LD("autoCasual", autoCasual); LD("mute", mute); LD("last", last); LD("qDay", qDay); LD("qDone", qDone); LD("theme", theme); LD("themesOwned", themesOwned); LD("upNet", upNet); LD("lost", lost); LD("bestNoLoss", bestNoLoss); LD("musicOff", musicOff); LD("themeAuto", themeAuto); LD("devId", devId); LD("syncSeen", syncSeen);
         LD("rankOk", rankOk); LD("rankKey", rankKey); LD("rankIdLast", rankIdLast); LD("rankOld", rankOld);
         LD("dolphins", dolphins); LD("stars", stars); LD("barrels", barrels); LD("gifts", gifts); LD("globalPend", globalPend); LD("facts", facts);
-        LD("wheelDay", wheelDay); LD("turtles", turtles); LD("chests", chests); LD("bestSort", bestSort); LD("fevers", fevers);
+        LD("wheelDay", wheelDay); LD("turtles", turtles); LD("chests", chests); LD("bestSort", bestSort); LD("fevers", fevers); LD("more", more); LD("moreN", moreN);
         LD("nickA", nickA); LD("nickB", nickB); LD("bagSkin", bagSkin); LD("skinsOwned", skinsOwned); LD("auntie", auntieUntil);
 #undef LD
     }
@@ -1033,6 +1039,19 @@ static void FormSubmit() {
         if (g_syncBusy) return;
         std::string code = Utf8(g_fv[0]);
         if (code.size() < 3) { Toast(L"請輸入兌換碼"); P_Beep(2); return; }
+        if (code == "MORE" || code == "LESS") {   // 垃圾超多模式開關（不用連網）
+            bool on = code == "MORE";
+            if (on == (S.more != 0)) { Toast(on ? L"已經是垃圾超多模式了（輸入 LESS 恢復）" : L"現在就是一般模式"); g_form = FORM_NONE; g_ov = OV_NONE; return; }
+            S.more = on ? 1 : 0;
+            if (!on) {   // 恢復一般：沙灘留 50 個
+                if ((int)g_trash.size() > BEACH_MAX) g_trash.resize(BEACH_MAX);
+                if ((int)g_casualBackup.size() > BEACH_MAX) g_casualBackup.resize(BEACH_MAX);
+            }
+            g_form = FORM_NONE; g_ov = OV_NONE; SaveNow(); P_Beep(1);
+            P_Popup(on ? L"垃圾超多模式開啟！沙灘最多 10000 個、每 0.001 秒沖上一個、螃蟹變多；每 10 件垃圾 2 元，流走不扣錢。輸入 LESS 恢復"
+                       : L"已恢復一般模式：沙灘最多 50 個、垃圾原本的價錢");
+            return;
+        }
         g_syncBusy = true;
         P_Http(REQ_CODE, "POST", "/api/redeem", code + "\n" + RedeemWho(), false);
         return;
@@ -1291,7 +1310,7 @@ static void Discard() {
     if (!S.hasBag || S.bagCount == 0) { Toast(L"袋子是空的，先撿點垃圾吧"); return; }
     bool full = S.bagCount >= S.capacity;
     float mult = (1.f + 0.1f * S.upValue + (S.bagSkin == 4 ? 0.05f : 0.f)) * (full ? 1.2f : 1.f);
-    int reward = std::max(1, (int)lroundf(S.bagValue * mult));
+    int reward = MoreOn() ? S.bagValue : std::max(1, (int)lroundf(S.bagValue * mult));   // 超多模式：10 件 2 元，不加成
     S.money += reward; S.earned += reward; S.discards++;
     S.hasBag = false; S.bagCount = 0; S.bagValue = 0;
     P_Popup(WF(L"已丟棄，賺取%d元", reward));
@@ -1311,6 +1330,20 @@ static void Collect(const Trash& t, bool byAuto) {
     bool golden = now < g_goldenUntil && g_mode == GM_CASUAL;
     bool fever = now < g_feverUntil;
     int val = d.value * ((golden ? 2 : 1) + (fever ? 1 : 0));
+    if (g_mode == GM_CASUAL && MoreOn()) {   // 垃圾超多模式：每 10 件 2 元（每 5 件 1 元），沒有連擊、漂流瓶獎金、任務
+        S.moreN++;
+        S.bagCount++; S.bagValue += (S.moreN % 5 == 0) ? 1 : 0;
+        if (g_flies.size() < 40) g_flies.push_back({ t.type, t.lying, t.flip, cx, cy, now });
+        if (!byAuto && g_parts.size() < 400) Burst(cx, cy, 0xffffff, 3);
+        if (!byAuto && (S.moreN & 3) == 0) P_Beep(3);
+        if (S.found[t.type] == 0) Float(cx, cy - 14, std::wstring(L"圖鑑新增：") + d.name, 0x9fffb0, F_SMALL);
+        S.found[t.type]++;
+        S.picked++;
+        if (S.moreN % 10 == 0) { S.globalPend++; AddXp(1); }
+        if (S.bagCount >= S.capacity && !byAuto) Toast(L"裝滿了！拖到資源回收筒丟掉（現在丟也可以）", 3000);
+        g_dirty = true;
+        return;
+    }
     if (!byAuto) {
         g_combo = (now - g_lastPickT <= 1200) ? g_combo + 1 : 1;
         g_lastPickT = now;
@@ -1813,6 +1846,7 @@ static void Game_Key(int key) {   // 27 = Esc, 'P' = pause, 數字/Backspace/Ent
 
 // ================================================================ 漂流 / 主題
 static void LoseToSea(const Trash& t) {
+    if (MoreOn()) return;   // 垃圾超多模式：流走不扣錢（不然一下就破產了）
     int w = SprW(TD[t.type].spr, t.lying);
     float cx = t.x + w / 2.f;
     if (g_mode == GM_CASUAL) {
@@ -1880,10 +1914,16 @@ static void Game_Update() {
     if (casualSim) {
         u32 d = std::min<u32>(dt, 1000);
         g_casualAcc += d;
-        for (;;) {   // 沙灘垃圾少的時候沖得更快
-            u32 iv = (int)g_trash.size() < (int)CASUAL_FAST_BELOW ? CASUAL_FAST_MS : CASUAL_SPAWN_MS;
+        for (;;) {   // 沙灘垃圾少的時候沖得更快；超多模式每 0.001 秒一個
+            u32 iv = MoreOn() ? MORE_SPAWN_MS : (int)g_trash.size() < (int)CASUAL_FAST_BELOW ? CASUAL_FAST_MS : CASUAL_SPAWN_MS;
             if (g_casualAcc < iv) break;
-            g_casualAcc -= iv; SpawnTrash();
+            g_casualAcc -= iv;
+            if (!SpawnTrash()) { if (MoreOn()) g_casualAcc = 0; if (MoreOn()) break; }
+        }
+        // 超多模式：螃蟹變多
+        if (MoreOn() && g_scene == SC_PLAY && g_ov == OV_NONE && now >= g_nextCrabT && g_crabs.size() < 14) {
+            g_crabs.push_back({ 20.f + rand() % 150, 90.f + rand() % 40, (rand() & 1) ? 1 : -1, now, false });
+            g_nextCrabT = now + 2500 + rand() % 3500;
         }
         if (auntOn) AuntieUpdate(d / 1000.f);
         DriftTrash(d);
@@ -2322,10 +2362,10 @@ static void RenderPlay(Canvas& c, float t, int frame) {
         if (g_drag == DR_BAG_GAME) DrawBag(c, (int)g_dragX, (int)g_dragY + 12, (float)S.bagCount / S.capacity, true, OverGameBin(g_mx, g_my), 0);
         TopBar(c, true);
         // 沙灘數量
-        std::wstring bc = WF(L"沙灘 %d/%d", (int)g_trash.size(), BEACH_MAX);
+        std::wstring bc = WF(L"沙灘 %d/%d", (int)g_trash.size(), BeachMax());
         int bw = TW(F_SMALL, bc) + 8;
         Panel(c, 2, 16, 2 + bw, 26);
-        Txt(2, 16, 2.f + bw, 26, bc, (int)g_trash.size() >= BEACH_MAX ? 0xff8080 : 0xffffff, F_SMALL);
+        Txt(2, 16, 2.f + bw, 26, bc, (int)g_trash.size() >= BeachMax() ? 0xff8080 : 0xffffff, F_SMALL);
         int by = 16;
         auto banner = [&](const std::wstring& gs, u32 c1, u32 c2) {
             int gw = TW(F_SMALL, gs) + 10, gx = (LW - gw) / 2;

@@ -18,6 +18,7 @@ function G.clamp(v, a, b) if v < a then return a elseif v > b then return b end 
 -- ================================================================ 設定
 G.LW, G.LH = 256, 144
 G.BEACH_MAX = 50
+G.MORE_MAX, G.MORE_SPAWN_MS = 10000, 1   -- 兌換碼 MORE：垃圾超多模式（輸入 LESS 恢復）
 G.CASUAL_SPAWN_MS, G.CASUAL_FAST_MS, G.CASUAL_FAST_BELOW, G.CASUAL_MIN_ON_ENTER = 1500, 600, 15, 12
 G.BASE_CAP, G.UPGRADE_COST, G.UPGRADE_ADD = 50, 50, 6
 G.BAG_CX, G.BAG_BOTTOM = 236, 140

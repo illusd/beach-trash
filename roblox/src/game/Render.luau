@@ -46,6 +46,48 @@ local function DrawWorld(c, t, frame, waves)
 end
 G.DrawWorld = DrawWorld
 
+-- 垃圾超多模式：一萬個垃圾每幀都畫太慢，改成「快取的沙灘圖層」
+--   沙灘（第 MORE_ROW 行以下）連同垃圾先畫在備用圖層上，每幀只畫一部分（約 300 個），畫完一輪才換上來
+--   每幀用 table.move 把整塊沙灘複製到畫面（引擎內建，很快）；重疊得很密，所以最多挑約 1500 個來畫就看起來滿滿的
+local MORE_ROW = 85
+local MORE_PER_FRAME, MORE_DRAW_MAX = 300, 1500
+local moreFront, moreBack, moreList, moreIdx, moreStep = nil, nil, nil, 0, 1
+local function MoreTrash(c)
+	local W = LW
+	local first, count = MORE_ROW * W + 1, (G.LH - MORE_ROW) * W
+	if not moreBack then
+		moreBack = G.NewCanvas(LW, G.LH); moreFront = G.NewCanvas(LW, G.LH)
+		table.move(G.bg.p, first, first + count - 1, first, moreFront.p)
+	end
+	if not moreList then   -- 開始畫新的一輪：先鋪上乾淨的沙灘
+		table.move(G.bg.p, first, first + count - 1, first, moreBack.p)
+		moreList = table.clone(G.trash); moreIdx = 1
+		moreStep = max(1, math.ceil(#moreList / MORE_DRAW_MAX))
+	end
+	local drawn = 0
+	while moreIdx <= #moreList and drawn < MORE_PER_FRAME do
+		local t = moreList[moreIdx]
+		moreIdx = moreIdx + moreStep
+		local s = G.TD[t.type].spr
+		local w, h = G.SprW(s, t.lying), G.SprH(s, t.lying)
+		if t.y + h > MORE_ROW then
+			for x = 1, w do Blend(moreBack, t.x + x, t.y + h, 0x6b4a1e, 0.35) end
+			DrawSpr(moreBack, s, t.x, t.y, t.lying, t.flip)
+			drawn = drawn + 1
+		end
+	end
+	if moreIdx > #moreList then moreFront, moreBack = moreBack, moreFront; moreList = nil end
+	table.move(moreFront.p, first, first + count - 1, first, c.p)
+	-- 快要流進海裡、在快取上面那一小段的垃圾直接畫
+	local step = max(1, math.ceil(#G.trash / MORE_DRAW_MAX))
+	for i = 1, #G.trash, step do
+		local t = G.trash[i]
+		if t.y >= MORE_ROW then break end   -- 清單照深度排好，後面都在沙灘上
+		local s = G.TD[t.type].spr
+		DrawSpr(c, s, t.x, t.y, t.lying, t.flip)
+	end
+end
+
 local function DrawTrashLayer(c, frame)
 	local now = G.Now()
 	local golden = now < G.goldenUntil and G.mode == G.GM_CASUAL and G.scene == G.SC_PLAY
@@ -58,7 +100,9 @@ local function DrawTrashLayer(c, frame)
 	end
 	local blink = (idiv(now, 220) % 2) == 1
 	local life = G.DriftMs()
-	for idx, t in ipairs(G.trash) do
+	local list = G.trash
+	if G.MoreOn() and #list > 400 then MoreTrash(c); list = {} end
+	for idx, t in ipairs(list) do
 		local i = idx - 1
 		local s = G.TD[t.type].spr
 		local w, h = G.SprW(s, t.lying), G.SprH(s, t.lying)
@@ -406,10 +450,10 @@ local function RenderPlay(c, t, frame)
 		if G.drag == G.DR_BAG_GAME then G.DrawBag(c, tr(G.dragX), tr(G.dragY) + 12, S.bagCount / S.capacity, true, G.OverGameBin(G.mx, G.my), 0) end
 		TopBar(c, true)
 		-- 沙灘數量
-		local bc = WF("沙灘 %d/%d", #G.trash, G.BEACH_MAX)
+		local bc = WF("沙灘 %d/%d", #G.trash, G.BeachMax())
 		local bw = TW(F_SMALL, bc) + 8
 		G.Panel(c, 2, 16, 2 + bw, 26)
-		Txt(2, 16, 2 + bw, 26, bc, #G.trash >= G.BEACH_MAX and 0xff8080 or 0xffffff, F_SMALL)
+		Txt(2, 16, 2 + bw, 26, bc, #G.trash >= G.BeachMax() and 0xff8080 or 0xffffff, F_SMALL)
 		local by = 16
 		local function banner(gs, c1, c2)
 			local gw = TW(F_SMALL, gs) + 10
